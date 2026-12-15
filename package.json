@@ -1,0 +1,25 @@
+{
+  "name": "kestrel-07",
+  "version": "1.0.0",
+  "description": "Interactive Three.js walker and helicopter transformation",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --base ./",
+    "test": "node --test model.test.js",
+    "test:apache": "node apache.test.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/space-grotesk": "^5.3.1",
+    "three": "^0.180.0",
+    "vite": "^7.3.8"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0"
+  }
+}
