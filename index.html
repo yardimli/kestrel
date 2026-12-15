@@ -1,34 +1,88 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Kestrel 07 · Transformation Lab</title>
-<link rel="stylesheet" href="./style.css">
-<script type="importmap">
-{
-  "imports": {
-    "three": "./node_modules/three/build/three.module.js",
-    "three/addons/": "./node_modules/three/examples/jsm/"
-  }
-}
-</script>
-</head>
-<body>
-<canvas id="stage" aria-label="Interactive 3D Kestrel 07 model"></canvas>
-<header>
-<div class="brand"><svg viewBox="0 0 46 36" width="48" fill="currentColor"><path d="M0 3h46L34 12H8zm10 12h23l-9 8h-8zm8 11h10l-6 8z"/></svg>KESTREL <b>07</b></div>
-<div class="tools">
-<button id="slow" aria-label="Slow motion" aria-pressed="false" title="Quarter-speed playback"><svg><path d="M12 3a9 9 0 1 1-7.8 13.5M4 12h-1M5 8l-1-.5M8 5l-.5-1"/><path d="m10 8 6 4-6 4z"/></svg><span>Slow motion</span><b>¼×</b></button>
-<button id="sound" aria-label="Enable sound" title="Toggle sound"><svg><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="waves" d="m16 10 5 5m0-5-5 5"/></svg></button>
-<button id="full" title="Fullscreen" aria-label="Fullscreen"><svg><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
-</div></header>
-<main aria-live="polite"><div class="tag"><i></i>MODE <span id="number">01</span></div>
-<h1>Walker</h1><div class="state"><em></em><span id="status">Systems online</span></div></main>
-<div class="dock">
-<button id="transform"><svg><path d="M3 10a9 9 0 0 1 16-3l2 3m0-6v6h-6M21 14a9 9 0 0 1-16 3l-2-3m0 6v-6h6"/></svg><span>Transform to helicopter</span></button>
-<div id="gaits" role="group" aria-label="Walker animation">
-<button aria-pressed="true">Idle</button><button aria-pressed="false">Walk</button><button aria-pressed="false">Run</button>
-</div>
-<button id="land" hidden disabled><svg><path d="M4 20h16"/><path id="vertical" d="M12 3v13m-6-6 6 6 6-6"/></svg><span>Land</span></button>
-<button id="gear" hidden disabled><svg><circle cx="12" cy="17" r="4"/><path d="M12 13V4M5 4h14m-7 8 6-8"/></svg><span>Deploy gear</span></button>
-</div>
-<footer><div><svg><rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 6v4"/></svg>Drag to orbit</div>
-<button id="reset"><svg><path d="M4 11a8 8 0 1 1 2 7M4 5v6h6"/></svg>Reset view</button></footer>
-<script type="module" src="./main.js"></script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Kestrel 07 · Transformation Lab</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./node_modules/three/build/three.module.js",
+          "three/addons/": "./node_modules/three/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <canvas id="stage" aria-label="Interactive 3D Kestrel 07 model"></canvas>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 46 36" width="48" fill="currentColor">
+          <path d="M0 3h46L34 12H8zm10 12h23l-9 8h-8zm8 11h10l-6 8z" /></svg
+        >KESTREL <b>07</b>
+      </div>
+      <div class="tools">
+        <button
+          id="slow"
+          aria-label="Slow motion"
+          aria-pressed="false"
+          title="Quarter-speed playback"
+        >
+          <svg>
+            <path d="M12 3a9 9 0 1 1-7.8 13.5M4 12h-1M5 8l-1-.5M8 5l-.5-1" />
+            <path d="m10 8 6 4-6 4z" /></svg
+          ><span>Slow motion</span><b>¼×</b>
+        </button>
+        <button id="sound" aria-label="Enable sound" title="Toggle sound">
+          <svg>
+            <path d="M3 9h4l5-4v14l-5-4H3z" />
+            <path id="waves" d="m16 10 5 5m0-5-5 5" />
+          </svg>
+        </button>
+        <button id="full" title="Fullscreen" aria-label="Fullscreen">
+          <svg><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" /></svg>
+        </button>
+      </div>
+    </header>
+    <main aria-live="polite">
+      <div class="tag"><i></i>MODE <span id="number">01</span></div>
+      <h1>Walker</h1>
+      <div class="state"><em></em><span id="status">Systems online</span></div>
+    </main>
+    <div class="dock">
+      <button id="transform">
+        <svg><path d="M3 10a9 9 0 0 1 16-3l2 3m0-6v6h-6M21 14a9 9 0 0 1-16 3l-2-3m0 6v-6h6" /></svg
+        ><span>Transform to helicopter</span>
+      </button>
+      <div id="gaits" role="group" aria-label="Walker animation">
+        <button aria-pressed="true">Idle</button><button aria-pressed="false">Walk</button
+        ><button aria-pressed="false">Run</button>
+      </div>
+      <button id="land" hidden disabled>
+        <svg>
+          <path d="M4 20h16" />
+          <path id="vertical" d="M12 3v13m-6-6 6 6 6-6" /></svg
+        ><span>Land</span>
+      </button>
+      <button id="gear" hidden disabled>
+        <svg>
+          <circle cx="12" cy="17" r="4" />
+          <path d="M12 13V4M5 4h14m-7 8 6-8" /></svg
+        ><span>Deploy gear</span>
+      </button>
+    </div>
+    <footer>
+      <div>
+        <svg>
+          <rect x="6" y="2" width="12" height="20" rx="6" />
+          <path d="M12 6v4" /></svg
+        >Drag to orbit
+      </div>
+      <button id="reset">
+        <svg><path d="M4 11a8 8 0 1 1 2 7M4 5v6h6" /></svg>Reset view
+      </button>
+    </footer>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
