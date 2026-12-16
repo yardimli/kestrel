@@ -1,4 +1,6 @@
-import { airborneRate, returnRotor } from './rotor.js'
+import { airborneRate, extendingRotor, returnRotor } from './rotor.js'
+import { createExhaust } from './exhaust.js'
+import { Gait } from './gait.js'
 import { LandingCycle } from './landing.js'
 import * as T from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
@@ -33,6 +35,7 @@ const rim = new T.DirectionalLight(0xc4e4ff, 2.6)
 rim.position.set(-4, 5, -6)
 scene.add(rim)
 const model = build(scene)
+const updateExhaust = createExhaust(scene, model.root)
 const platform = group(scene, -0.68, 0, 0)
 
 // Paint a flat stripe on the pad. A partial arc makes a tick or an orange marker.
@@ -147,10 +150,8 @@ let brake = null,
   hoverTime = 0,
   tailAngle = 0
 const gaitButtons = [...document.querySelectorAll('#gaits button')]
+const motion = new Gait()
 let gait = 0,
-  stride = 0,
-  sprint = 0,
-  phase = 0,
   clock = 0,
   slow = false
 $('#slow').onclick = () => {
@@ -201,7 +202,9 @@ function motionStatus() {
         : t === 1
           ? climb < flightTiming.spinCatch
             ? 'Arresting descent'
-            : 'Climbing'
+            : climb < flightTiming.climbPeak
+              ? 'Climbing'
+              : 'Settling'
           : 'Transforming'
   if (t > flightTiming.bodyStart) return 'Climbing'
   if (t > flightTiming.bodyEnd) return 'Transforming'
@@ -264,8 +267,8 @@ transform.onclick = () => {
     // providing lift until the walker has nearly finished unfolding.
     brake = {
       main: returnRotor(angle, flightTiming),
-      start: angle,
-      tailTravel: Math.ceil((angle + 3) / Math.PI) * Math.PI - angle,
+      start: tailAngle,
+      tailTravel: Math.ceil((tailAngle + 3) / Math.PI) * Math.PI - tailAngle,
     }
   }
   selectGait(0)
@@ -349,11 +352,8 @@ renderer.setAnimationLoop((now) => {
   last = now
   clock += dt
 
-  // stride blends idle into motion, sprint blends walk into run, and phase
-  // tracks one repeating step cycle. Both blends must settle before liftoff.
-  stride = move(stride, Number(gait > 0), dt / 0.24)
-  sprint = move(sprint, Number(gait === 2), dt / 0.3)
-  phase = (phase + dt * (0.9 + 0.63 * sprint)) % 1
+  // A transformation requests idle and waits for the final braking step.
+  motion.update(dt, gait)
   const wasActive = active,
     movingGear = gear !== Number(down),
     wasLanding = landing.locked && !landing.parked
@@ -361,16 +361,24 @@ renderer.setAnimationLoop((now) => {
   gear = move(gear, Number(down), dt / (flight ? 0.72 : 0.42))
   if (flight) {
     if (t === 1) {
-      climb = move(climb, 1, dt / 1.1)
+      climb = move(climb, 1, dt / flightTiming.climbSeconds)
 
       // Integrate the average speed across this frame to keep the blades moving
       // smoothly as the helicopter catches the fall and climbs.
-      const nextRate = airborneRate(climb, flightTiming.spinCatch, landing)
-      angle = (angle + (speed + nextRate) * 0.5 * dt) % (Math.PI * 2)
+      const nextRate = airborneRate(climb, flightTiming, landing)
+      const rotation = (speed + nextRate) * 0.5 * dt
+      angle = (angle + rotation) % (Math.PI * 2)
       speed = nextRate
-      tailAngle = angle
+      // The tail rotor stays still until its blades have finished unfolding.
+      tailAngle =
+        (tailAngle + rotation * Math.min(1, climb / flightTiming.spinCatch)) % (Math.PI * 2)
       hoverTime += dt
-    } else if (!stride && !sprint) t = move(t, 1, dt / (t < 0.6 ? 1.5 : flightTiming.fallSeconds))
+    } else if (motion.state === 'idle') {
+      t = move(t, 1, dt / (t < 0.6 ? 1.5 : flightTiming.fallSeconds))
+      const rotor = extendingRotor(t, flightTiming)
+      angle = rotor.angle
+      speed = rotor.speed
+    }
   } else if (brake) {
     const { returnSeconds, bodyEnd } = flightTiming
     t = move(t, 0, dt / returnSeconds)
@@ -391,7 +399,7 @@ renderer.setAnimationLoop((now) => {
 
   // Ground motion and transformation both write to the same joints.
   // Only one of them should set the body pose each frame.
-  if (t === 0) model.walker(clock, phase, stride, sprint)
+  if (t === 0) model.walker(clock, motion.phase, motion.stride, motion.run, motion)
   else model.pose(t, gear * gear * (3 - 2 * gear), !flight, climb, hoverTime, landing.heightBlend)
   if (wasActive || movingGear || wasLanding) {
     ui()
@@ -417,6 +425,7 @@ renderer.setAnimationLoop((now) => {
     controls.target.y += lift
   }
   model.spin(angle, tailAngle)
+  updateExhaust(t, !flight, clock, dt)
   const portrait = camera.aspect <= 1.2 || innerWidth <= 900
   const wide = Math.max(1, 15.4 / (distance * camera.aspect))
   // Keep framing steady while the blades collapse so the drop stays visible.

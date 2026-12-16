@@ -5,8 +5,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Scene, Vector3, Box3 } from 'three'
 import { build, flightTiming } from './model.js'
+import { createExhaust, thrust } from './exhaust.js'
+import { Gait } from './gait.js'
 import { LandingCycle } from './landing.js'
-import { airborneRate, returnRotor, rotorRates } from './rotor.js'
+import { airborneRate, extendingRotor, returnRotor, rotorRates } from './rotor.js'
 
 test('bearings, helmet, rotor and turbines keep rigid world transforms in both directions', () => {
   const model = build(new Scene(), () => {})
@@ -239,7 +241,9 @@ test('hover varies, the aircraft climbs before unfolding and the main blades fol
       else assert.ok(root.position.y < previous)
       previous = root.position.y
       if (t >= flightTiming.bodyEnd) {
-        assert.ok(sleeves.every((b) => b.position.x > 0.519))
+        if (t >= flightTiming.retractStart) assert.ok(sleeves.every((b) => b.position.x > 0.519))
+        if (t === 0.52) assert.ok(sleeves.some((b) => b.position.x > 0 && b.position.x < 0.52))
+        if (t === flightTiming.bodyEnd) assert.ok(sleeves.every((b) => b.position.x === 0))
         const top = new Box3().setFromObject(helmet, true).max.y
         assert.ok(hub.getWorldPosition(new Vector3()).y > top + 0.12)
       }
@@ -250,7 +254,7 @@ test('hover varies, the aircraft climbs before unfolding and the main blades fol
   }
   pose(1, 0, false, flightTiming.spinCatch)
   const bounds = new Box3().setFromObject(root, true)
-  assert.ok(bounds.min.y > 0.2 && bounds.min.y < 0.5)
+  assert.ok(bounds.min.y > 1 && bounds.min.y < 1.31)
 })
 
 test('rotor cutoff carries downward velocity into an accelerating fall', () => {
@@ -321,10 +325,11 @@ test('all three tires contact the platform and hover motion stops at touchdown',
 
 test('rotor accelerates through the catch and settles at hover after each ascent', () => {
   const cycle = new LandingCycle()
-  const rate = (progress) => airborneRate(progress, flightTiming.spinCatch, cycle)
+  const rate = (progress) => airborneRate(progress, flightTiming, cycle)
   const { descent, hover, ascent } = rotorRates
   assert.ok(descent < hover && hover < ascent)
-  assert.equal(rate(0), 0)
+  assert.equal(rate(0), extendingRotor(1, flightTiming).speed)
+  assert.ok(rate(0.8) < hover)
   assert.equal(rate(flightTiming.spinCatch), descent)
   assert.equal(rate(0.55), ascent)
   assert.equal(rate(1), hover)
@@ -354,7 +359,164 @@ test('return climb and descent change speed before braking to an aligned stop', 
     ]) {
       assert.ok(Math.abs(rate(time) - expected) < 0.001)
     }
+    const brakeAt = (1 - flightTiming.retractStart) * returnSeconds
+    let previous = rate(brakeAt)
+    for (let step = 1; step <= 20; step++) {
+      const current = rate(brakeAt + ((stop - brakeAt) * step) / 20)
+      assert.ok(current >= 0 && current < previous)
+      previous = current
+    }
     assert.ok(Math.abs(Math.sin(angle(stop))) < 1e-8)
     for (let t = 0; t < stop; t += 0.01) assert.ok(rate(t) >= 0)
+  }
+})
+
+test('main blades start spinning after pivoting and accelerate while extending', () => {
+  const { root, pose, spin } = build(new Scene(), () => {})
+  const head = root.getObjectByName('rotorHead')
+  const sleeves = root.getObjectsByProperty('name', 'bladeSleeve')
+  let prior = 0
+  for (const t of [0.7, 0.761, 0.82, 0.91, 0.99, 1]) {
+    pose(t, 0)
+    const { angle, speed } = extendingRotor(t, flightTiming)
+    spin(angle, 0)
+    if (t <= flightTiming.extensionStart) assert.equal(angle, 0)
+    else {
+      assert.ok(head.rotation.y > prior && speed > 0)
+      if (t < 1) assert.ok(sleeves.some((s) => s.position.x > 0 && s.position.x < 0.52))
+    }
+    prior = angle
+  }
+})
+
+test('climb crosses hover height and settles smoothly after the crest', () => {
+  const { root, pose } = build(new Scene(), () => {})
+  const height = (c) => {
+    pose(1, 0, false, c)
+    return root.position.y
+  }
+  const peak = flightTiming.climbPeak
+  const hover = height(1)
+  assert.ok(height(peak) > hover + 0.25)
+  assert.ok(height(peak - 0.1) > hover)
+  assert.ok(height(peak + 0.1) > hover)
+  assert.ok(height(peak) > height(peak + 0.1))
+  assert.ok(Math.abs(height(0.999) - hover) < 0.0001)
+})
+
+test('walk and run load the support leg, brake on either foot and settle without clipping', () => {
+  const { root, walker } = build(new Scene(), () => {})
+  const boots = root.getObjectsByProperty('name', 'boot')
+  for (const gait of [1, 2]) {
+    for (const delay of [0.1, 0.7]) {
+      const motion = new Gait()
+      let loaded = false,
+        pushed = false,
+        braked = false,
+        movingTime = 0
+      for (let frame = 0; frame < 360; frame++) {
+        const dt = 1 / 120
+        if (motion.state === 'moving') movingTime += dt
+        motion.update(dt, movingTime < delay / (gait === 1 ? 0.9 : 1.53) ? gait : 0)
+        walker(frame * dt, motion.phase, motion.stride, motion.run, motion)
+        root.updateMatrixWorld()
+        const loading = motion.state === 'starting'
+        const braking = motion.state === 'braking' && motion.elapsed >= motion.approach
+        for (const boot of boots) {
+          const { x, y, z } = boot.getWorldPosition(new Vector3()).sub(root.position)
+          const floor = new Box3().setFromObject(boot, true).min.y
+          assert.ok(floor >= -1e-6)
+          if (loading) {
+            assert.ok(x * z <= 1e-6)
+            if (!motion.stride && motion.shift > 0.08) {
+              assert.ok(floor < 0.002 && motion.pitch > 0 && motion.dip > 0.07)
+              loaded = true
+            }
+            if (z < 0 && y + root.position.y > 0.42) pushed = true
+          }
+          if (braking) {
+            const lead = motion.contact === 0.5 ? -1 : 1
+            assert.ok(x * z * lead >= -1e-6)
+            if (motion.pitch < -0.1 && motion.shift * lead > 0.07) braked = true
+          }
+          if (motion.state === 'idle') assert.ok(Math.abs(x) < 1e-6 && floor < 0.002)
+        }
+        if (motion.state === 'idle') break
+      }
+      assert.ok(loaded && pushed && braked)
+      assert.equal(motion.state, 'idle')
+    }
+  }
+})
+
+test('an idle request during push-off completes the footfall before liftoff', () => {
+  const motion = new Gait()
+  motion.update(0.08, 2)
+  const states = new Set()
+  for (let i = 0; i < 200; i++) {
+    motion.update(0.01, 0)
+    states.add(motion.state)
+  }
+  assert.deepEqual([...states], ['starting', 'moving', 'braking', 'idle'])
+  assert.equal(motion.stride, 0)
+})
+
+test('the outward drop and its velocity are 80% of the original through rotor catch', () => {
+  const { root, pose } = build(new Scene(), () => {})
+  const apex = 5.02
+  let previous = apex
+  let original = apex
+  for (let i = 1; i <= 200; i++) {
+    const fall = Math.min(1, i / 100)
+    const catchProgress = Math.max(0, (i - 100) / 100)
+    pose(0.6 + 0.4 * fall, 0, false, catchProgress * flightTiming.spinCatch)
+    const baseline = apex - 3.19 * fall ** 2 - 0.82 * catchProgress * (2 - catchProgress)
+    assert.ok(Math.abs(previous - root.position.y - 0.8 * (original - baseline)) < 1e-8)
+    previous = root.position.y
+    original = baseline
+  }
+  assert.ok(Math.abs(apex - previous - 4.01 * 0.8) < 1e-8)
+})
+
+test('twin jets fire on push-off and return fall, then the smoke dissipates', () => {
+  const scene = new Scene()
+  const { root, pose } = build(scene, () => {})
+  const update = createExhaust(scene, root)
+  const pods = root.getObjectsByProperty('name', 'turbine')
+  for (const back of [false, true]) {
+    assert.equal(thrust(0, back), 0)
+    assert.equal(thrust(1, back), 0)
+    const t = back ? 0.3 : 0.4
+    pose(t, 0, back)
+    update(t, back, 0, 0.016)
+    for (const pod of pods) {
+      const nozzle = pod.children.find((child) => child.children.some((c) => c.isSprite))
+      assert.ok(nozzle.visible && nozzle.position.x < -0.55)
+    }
+    const smoke = () => scene.children.filter((c) => c.isSprite && c.visible)
+    assert.equal(smoke().length, 2)
+    for (let frame = 1; frame <= 32; frame++) update(back ? 0.18 : 0.7, back, frame / 60, 1 / 60)
+    assert.equal(smoke().length, 0)
+  }
+})
+
+test('short jets stay directly below the moving turbine outlets in both directions', () => {
+  const scene = new Scene()
+  const { root, pose } = build(scene, () => {})
+  const update = createExhaust(scene, root)
+  for (const back of [false, true]) {
+    for (let i = 0; i <= 60; i++) {
+      const t = (back ? 60 - i : i) / 100
+      pose(t, 0, back)
+      update(t, back, i / 60, 1 / 60)
+      if (!thrust(t, back)) continue
+      for (const pod of root.getObjectsByProperty('name', 'turbine')) {
+        const nozzle = pod.children.find((child) => child.children.some((c) => c.isSprite))
+        const origin = nozzle.getWorldPosition(new Vector3())
+        const tip = nozzle.children.at(-1).getWorldPosition(new Vector3()).sub(origin)
+        assert.ok(tip.y < 0 && tip.y >= -0.85)
+        assert.ok(Math.hypot(tip.x, tip.z) < 1e-6)
+      }
+    }
   }
 })

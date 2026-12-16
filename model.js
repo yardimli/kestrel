@@ -215,7 +215,6 @@ function telescopicRotor(rack) {
       rail.position.y = travel / 2
       rail.scale.y = Math.max(0.001, travel)
       slide.position.y = travel
-      // Use the same pose curve backwards, after spin braking has aligned the yoke.
 
       // Each stage starts when the previous one clears it. The mast rises
       // first, then the hinges swing out and the nested sleeves slide apart.
@@ -226,7 +225,7 @@ function telescopicRotor(rack) {
       hub.position.y = 0.244 + 0.576 * lift
       for (const hinge of hinges) hinge.rotation.z = -half * (1 - unfold)
       for (const { sleeve, i } of stages) {
-        const amount = ease((t - 0.761 - (i - 1) * 0.037) / 0.091)
+        const amount = ease((t - flightTiming.extensionStart - (i - 1) * 0.037) / 0.091)
         sleeve.position.x = 0.52 * amount
         sleeve.visible = amount > 0
       }
@@ -388,12 +387,15 @@ const straightHeight = 2.36 + ankleHeight
 const restHeight = ankleHeight + 2.36 * Math.cos(0.105)
 const liftoff = 0.28,
   touchdown = 0.18,
-  hover = 3.87,
-  flightHeight = 1.83
+  hover = 3.87
 
 // Return progress counts down. Finish unfolding the legs before stowing the rotor.
 export const flightTiming = {
-  spinCatch: 0.19,
+  extensionStart: 0.761,
+  retractStart: 0.65,
+  climbSeconds: 1.55,
+  spinCatch: 0.135,
+  climbPeak: 0.72,
   fallSeconds: 2.03,
   bodyStart: 0.82,
   bodyEnd: 0.4,
@@ -439,14 +441,23 @@ function jump(progress, returning, climb) {
     const apex = 5.02
     const rise = clamp((t - liftoff) / 0.32)
     height = mix(straightHeight, apex, 1 - (1 - rise) ** 2)
-    height -= (apex - flightHeight) * clamp((t - 0.6) / 0.4) ** 2
+    // Scaling both parts of the dip without changing their duration
+    // reduces the fall distance and vertical speed by the same amount.
+    const fallScale = 0.8
+    const assemblyDrop = 3.19 * fallScale
+    const catchDrop = 0.82 * fallScale
+    const lowPoint = apex - assemblyDrop - catchDrop
+    height -= assemblyDrop * clamp((t - 0.6) / 0.4) ** 2
     // Keep downward velocity through the last transformation frame. Rotor lift
     // arrests the fall, then raises the craft from just above the platform.
     const arrest = clamp(climb / flightTiming.spinCatch)
-    height -= 0.82 * arrest * (2 - arrest)
-    height +=
-      (hover - flightHeight + 0.82) *
-      ease((climb - flightTiming.spinCatch) / (1 - flightTiming.spinCatch))
+    height -= catchDrop * arrest * (2 - arrest)
+    // Carry momentum past hover height. Both curves have zero vertical
+    // velocity at the crest, so the craft rolls gently into the descent.
+    const { spinCatch, climbPeak } = flightTiming
+    const overshoot = 0.34
+    height += (hover + overshoot - lowPoint) * ease((climb - spinCatch) / (climbPeak - spinCatch))
+    height -= overshoot * ease((climb - climbPeak) / (1 - climbPeak))
   }
   const grounded = returning ? progress <= touchdown : t <= liftoff
   const crouch = grounded ? clamp((restHeight - height) / 0.72) : 0
@@ -721,14 +732,22 @@ export function build(scene, paintBadge = badge) {
 
     gears.push(wheel(root, -0.46, -0.326, s * 0.48, 0.2))
     foot.name = 'boot'
-    steps.push((phase, stride, run, lean, breath) => {
+    steps.push((phase, stride, run, lean, breath, shift, motion) => {
       // Each boot has a grounded stroke and a shorter recovery arc.
       const cycle = (phase + (s > 0 ? 0 : 0.5)) % 1
       const contact = mix(0.58, 0.37, run)
       const swing = clamp((cycle - contact) / (1 - contact))
       const lift = Math.sin(pi * swing) ** 2
       const reach = mix(0.69, 0.99, run) * stride
-      const x = reach * (cycle < contact ? 1 - (2 * cycle) / contact : -Math.cos(pi * swing))
+      let x = reach * (cycle < contact ? 1 - (2 * cycle) / contact : -Math.cos(pi * swing))
+      // On the first step, push back from neutral with the supporting
+      // boot. On the last step, meet the planted boot without overshooting.
+      if (motion.state === 'starting') {
+        x = s > 0 ? Math.min(0, x) : Math.max(0, x)
+      } else if (motion.state === 'braking' && motion.elapsed >= motion.approach) {
+        const lead = motion.contact === 0.5 ? -1 : 1
+        x = s === lead ? Math.max(0, x) : Math.min(0, x)
+      }
       const y = 0.28 + stride * lift * mix(0.32, 0.86, run)
       const drop = root.position.y - y
       // Two-link inverse kinematics keeps both leg segments rigid.
@@ -742,6 +761,7 @@ export function build(scene, paintBadge = badge) {
       const armSwing = -Math.cos(2 * pi * cycle) * stride
       shoulder.position.x += lean * 1.4 + armSwing * 0.103
       shoulder.position.y += breath
+      shoulder.position.z += shift
       upper.rotation.z += armSwing * mix(0.53, 0.91, run) - stride * (0.13 + 0.28 * run) + breath
       arm.rotation.z += stride * (0.13 + 0.65 * run) + Math.max(0, armSwing) * 0.14
       cap.rotation.z += armSwing * 0.22
@@ -838,29 +858,37 @@ export function build(scene, paintBadge = badge) {
       0,
     )
     rack.rotation.z = half - arc
-    const { bodyEnd, rotorEnd } = flightTiming
-
-    // During the return, keep the main rotor extended until the body has
-    // unfolded. Replay only the mast and blade portion of its deployment.
-    const stow = clamp((progress - rotorEnd) / (bodyEnd - rotorEnd))
-    if (returning) main.update(0.423 + 0.577 * stow, ease(stow / 0.38))
-    else main.update(t)
+    if (returning) {
+      // Pull the sleeves in while braking. Keep the hub above the helmet
+      // until the blades align, then fold the hinges and lower the mast.
+      const { retractStart, bodyEnd, rotorEnd, extensionStart } = flightTiming
+      const span = clamp((progress - bodyEnd) / (retractStart - bodyEnd))
+      const stow = clamp((progress - rotorEnd) / (bodyEnd - rotorEnd))
+      const deployment = span > 0 ? mix(extensionStart, 1, span) : mix(0.423, extensionStart, stow)
+      main.update(deployment, ease(stow / 0.38))
+    } else main.update(t)
     for (const update of limbs) update(t, crouch, fold, f)
     for (const update of gears) update(gear)
   }
 
   // Reset the joints to a standing pose before adding gait offsets each
   // frame. This prevents small breathing and leaning offsets accumulating.
-  function walker(time, phase, stride, run) {
+  function walker(time, phase, stride, run, motion = {}) {
+    const { dip = 0, shift = 0, pitch = 0 } = motion
     pose(0, 0)
     const breath = Math.sin(time * 2.35) * 0.028 * (1 - stride)
-    const lean = stride * mix(0.076, 0.245, run)
+    const lean = stride * mix(0.076, 0.245, run) + pitch
     const bounce = Math.cos(4 * pi * (phase - mix(0.29, 0.185, run)))
     root.position.y = mix(
       root.position.y,
       mix(2.45 + 0.05 * bounce, 2.23 - 0.128 * bounce, run),
       stride,
     )
+    // Lower the pelvis before solving the knees. Shift the upper body
+    // toward the supporting leg without moving either boot sideways.
+    root.position.y -= dip
+    core.position.z += shift
+    spine.position.z += shift * 0.5
     core.position.x += lean * 1.15
     core.position.y += breath
     core.rotation.z -= lean
@@ -869,7 +897,7 @@ export function build(scene, paintBadge = badge) {
     head.rotation.z += lean * 0.78
     spine.rotation.z = -lean
     spine.position.x += lean * 0.55
-    for (const step of steps) step(phase, stride, run, lean, breath)
+    for (const step of steps) step(phase, stride, run, lean, breath, shift, motion)
   }
 
   // Keep axle rotation independent from blade deployment. During braking
