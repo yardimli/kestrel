@@ -1,22 +1,90 @@
-import test from 'node:test'
-import { Scene, Vector3 } from 'three'
+import { after, test as run } from 'node:test'
+import { Box3, Scene, Vector3 } from 'three'
 import { build } from './model.js'
 import assert from 'node:assert/strict'
 import { Arena, safeHeight, fatalHeight } from './arena.js'
 import { width, roof } from './map.js'
+import RAPIER from '@dimforge/rapier2d-compat'
+import { createRapierWorld } from './rapier-world.js'
+
+// Run identical gameplay scenarios against both collision backends.
+const rapier = await createRapierWorld()
+after(() => rapier.free())
+function test(name, scenario) {
+  run('Classic: ' + name, () => scenario(undefined))
+  run('Rapier: ' + name, () => scenario(rapier))
+}
+
+test('gravity and traction tune the walker and survive restart', (physics) => {
+  function measure(gravity, friction) {
+    const a = new Arena(physics)
+    a.gravity = gravity
+    a.friction = friction
+    a.action('KeyR')
+    assert.equal(a.gravity, gravity)
+    assert.equal(a.friction, friction)
+    a.action('ArrowUp')
+    tick(a, 3)
+    const peak = a.peak
+    tick(a, 2, 1, 0, true)
+    const x = a.x
+    tick(a, 2)
+    assert.equal(a.gait.state, 'idle')
+    return { peak, coast: a.x - x }
+  }
+  const low = measure(12, 0.2)
+  const high = measure(36, 2)
+  assert.ok(low.peak > 2 * high.peak)
+  assert.ok(low.coast > high.coast)
+})
+
+run('Rapier world updates gravity, contact friction and the player hull', () => {
+  const a = new Arena(rapier)
+  a.gravity = 17
+  a.friction = 0.5
+  a.x = 8
+  a.step(1 / 120)
+  assert.equal(rapier.world.gravity.y, -17)
+  rapier.world.forEachCollider((c) => assert.equal(c.friction(), 0.5))
+  assert.equal(rapier.hull.translation().x, 8)
+  assert.ok(Math.abs(rapier.hull.halfExtents().x - 1.65) < 0.001)
+  a.action('KeyT')
+  tick(a, 3.5)
+  assert.ok(Math.abs(rapier.hull.halfExtents().x - 4.22) < 0.001)
+})
+
+run('native contact friction slows a sliding dynamic body on the hangar floor', () => {
+  const { world } = rapier
+  function slide(friction) {
+    rapier.configure(24, friction)
+    const body = world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic().setTranslation(-20, 0.51).setLinvel(8, 0).lockRotations(),
+    )
+    world.createCollider(RAPIER.ColliderDesc.cuboid(0.5, 0.5).setFriction(0.5), body)
+    try {
+      for (let i = 0; i < 120; i++) world.step()
+      assert.ok(Math.abs(body.translation().y - 0.5) < 0.01)
+      return body.translation().x + 20
+    } finally {
+      world.removeRigidBody(body)
+    }
+  }
+  assert.ok(slide(0.2) > slide(2) + 1)
+})
+
 const tick = (a, seconds, dx = 0, dy = 0, run = false) => {
   for (let i = 0; i < Math.round(120 * seconds); i++) a.step(1 / 120, { dx, dy, run })
 }
-function fly() {
-  const a = new Arena()
+function fly(physics) {
+  const a = new Arena(physics)
   a.action('KeyT')
-  tick(a, 2.4)
+  tick(a, 3.4)
   assert.equal(a.mode, 'flight')
   return a
 }
-test('touchdown keeps the airborne bend, compresses once and rises smoothly', () => {
-  const a = new Arena()
-  a.action('Space')
+test('touchdown keeps the airborne bend, compresses once and rises smoothly', (physics) => {
+  const a = new Arena(physics)
+  a.action('ArrowUp')
   tick(a, 0.4)
   let before
   while (!a.grounded && a.age < 2) {
@@ -37,18 +105,18 @@ test('touchdown keeps the airborne bend, compresses once and rises smoothly', ()
   assert.equal(dips.at(-1), 0)
 })
 
-test('a second jump reverses the current landing bend without a neutral frame', () => {
+test('a second jump reverses the current landing bend without a neutral frame', (physics) => {
   for (const speed of [0, 1, 2])
     for (const delay of [0, 0.06, 0.13, 0.21, 0.35, 0.42]) {
-      const a = new Arena()
+      const a = new Arena(physics)
       if (speed) tick(a, 0.8, 1, 0, speed === 2)
-      a.action('Space')
+      a.action('ArrowUp')
       tick(a, 0.4)
       while (!a.grounded && a.age < 3) tick(a, 1 / 120)
       tick(a, delay)
       const dip = a.landingDip
       assert.ok(dip > 0)
-      a.action('Space')
+      a.action('ArrowUp')
       assert.ok(Math.abs(a.jumpDip + a.landingDip - dip) < 1e-6)
       let last = dip
       for (let i = 0; i < 18; i++) {
@@ -61,7 +129,7 @@ test('a second jump reverses the current landing bend without a neutral frame', 
     }
 })
 
-test('transition from a loaded pose keeps both boots on the ground', () => {
+test('transition from a loaded pose keeps both boots on the ground', (physics) => {
   const rig = build(new Scene(), () => {})
   const boots = rig.root.getObjectsByProperty('name', 'boot')
   rig.walker(0, 0, 0, 0, { dip: 0.42, pitch: 0.1 })
@@ -78,9 +146,99 @@ test('transition from a loaded pose keeps both boots on the ground', () => {
   }
 })
 
-test('landing and returning retain current hover motion and fade it out', () => {
+test('ground launch crests, falls through assembly and catches above each deck', (physics) => {
+  for (const [x, floor] of [[0, 0], [220, 47]]) {
+    const a = new Arena(physics)
+    a.x = x
+    a.y = floor
+    a.action('KeyT')
+    tick(a, 1.05)
+    const peak = a.y
+    assert.ok(peak > floor + 5.8 && peak <= roof - 2.8)
+    // Compare against the previous free fall at equal points on the arc.
+    const speed = a.vy
+    tick(a, 0.4)
+    assert.ok(a.vy < 0 && a.rpm === 0)
+    assert.ok(Math.abs(a.vy - (speed * 2 - 24 * 0.2) / 2) < 1e-6)
+    tick(a, 0.4)
+    assert.ok(a.rpm > 0 && a.vy < 0 && a.y < peak - 1)
+    const falling = a.vy
+    tick(a, 0.4)
+    assert.ok(a.vy > falling && a.vy < 0)
+    while (a.mode === 'launch') tick(a, 1 / 120)
+    assert.equal(a.mode, 'flight')
+    assert.ok(a.y > floor + 2 && a.vy < 0)
+    const catchHeight = a.y
+    tick(a, 0.04)
+    assert.ok(a.y < catchHeight)
+    tick(a, 0.7)
+    assert.equal(a.health, 100)
+    assert.ok(Math.abs(a.y - floor - 4.45) < 1e-6)
+  }
+})
+
+test('air launch preserves jetpack ascent and falling velocity until rotor catch', (physics) => {
+  for (const velocity of [9, -8]) {
+    const a = new Arena(physics)
+    Object.assign(a, { grounded: false, jet: velocity > 0, y: 34, vy: velocity })
+    a.action('KeyT')
+    assert.equal(a.vy, velocity)
+    const height = a.y
+    tick(a, 0.1)
+    assert.ok((a.y - height) * velocity > 0 && a.vy * velocity > 0)
+    if (velocity < 0) assert.ok(a.vy > velocity)
+    tick(a, 0.65)
+    assert.ok(a.vy < 0 && a.mode === 'launch')
+    while (a.mode === 'launch') {
+      const speed = a.vy
+      tick(a, 1 / 120)
+      assert.ok(Math.abs(a.vy - speed) < 1)
+    }
+    assert.equal(a.mode, 'flight')
+    assert.ok(a.vy < 0)
+    const catchHeight = a.y
+    tick(a, 0.5)
+    assert.ok(a.y < catchHeight && a.vy === 0)
+    assert.equal(a.health, 100)
+  }
+})
+
+test('a late air launch hits once, finishes folding on deck and respects lethal damage', (physics) => {
+  const model = build(new Scene(), () => {}, true)
+  for (const health of [100, 1]) {
+    const a = new Arena(physics)
+    const hits = []
+    Object.assign(a, { x: 40, y: 7, grounded: false, vy: -8, health, onImpact: hit => hits.push(hit) })
+    a.action('KeyT')
+    tick(a, 0.1)
+    assert.ok(a.launchHit && a.mode === 'launch' && a.health < health)
+    const remaining = a.health
+    while (a.mode === 'launch') {
+      if (health === 100) {
+        model.pose(a.launchProgress, 0)
+        model.root.position.y = a.y
+        model.root.updateMatrixWorld(true)
+        const box = new Box3()
+        model.root.traverseVisible(part => {
+          if (part.isMesh) box.expandByObject(part, true)
+        })
+        assert.ok(box.min.y >= 6.499, 'deck penetration at ' + a.launchProgress)
+      }
+      tick(a, 1 / 120)
+    }
+    assert.equal(hits.length, 1)
+    assert.equal(hits[0].y, 6.5)
+    assert.equal(a.health, remaining)
+    assert.equal(a.mode, health === 100 ? 'flight' : 'broken')
+    tick(a, 0.5)
+    assert.equal(a.x, 40)
+    if (health === 100) assert.ok(a.y >= 8.5)
+  }
+})
+
+test('landing and returning retain current hover motion and fade it out', (physics) => {
   for (const key of ['KeyL', 'KeyT']) {
-    const a = fly()
+    const a = fly(physics)
     a.down = true
     a.gear = 1
     const weight = a.hoverWeight
@@ -93,13 +251,13 @@ test('landing and returning retain current hover motion and fade it out', () => 
   }
 })
 
-test('jump only takes off once, and either wall can be climbed', () => {
+test('jump only takes off once, and either wall can be climbed', (physics) => {
   for (const dir of [1, -1]) {
-    const a = new Arena()
-    a.action('Space')
+    const a = new Arena(physics)
+    a.action('ArrowUp')
     tick(a, 0.25)
     const speed = a.vy
-    a.action('Space')
+    a.action('ArrowUp')
     assert.equal(a.vy, speed)
     tick(a, 1.2)
     assert.ok(a.grounded)
@@ -107,7 +265,7 @@ test('jump only takes off once, and either wall can be climbed', () => {
     assert.ok(Math.abs(a.x) < 26.35 && Math.abs(a.x) >= 26.05 - 1e-6)
     a.action('KeyT')
     assert.equal(a.mode, 'walker')
-    a.action('Space')
+    a.action('ArrowUp')
     tick(a, 1.16, dir)
     assert.equal(a.mode, 'climb')
     tick(a, 1.1)
@@ -115,8 +273,60 @@ test('jump only takes off once, and either wall can be climbed', () => {
     assert.ok(a.grounded)
   }
 })
-test('wind drifts, reverse pitches tail down and a held reverse turns', () => {
-  const a = fly()
+test('flight reaches 20 m/s in one second then glides twice the former distance', (physics) => {
+  for (const dir of [-1, 1]) {
+    const a = fly(physics)
+    tick(a, 0.5, dir)
+    assert.ok(Math.abs(a.vx - dir * 10) < 1e-6)
+    tick(a, 0.5, dir)
+    assert.ok(Math.abs(a.vx - dir * 20) < 1e-6)
+    const start = a.x
+    tick(a, 86 / 120)
+    assert.equal(a.vx, 0)
+    assert.ok(Math.abs((a.x - start) * dir - 7.14) < 0.09)
+    const stop = a.x
+    tick(a, 0.25)
+    assert.ok(a.vx * dir < 0 && (a.x - stop) * dir < 0)
+    tick(a, 0.25)
+    const back = a.x
+    tick(a, 0.2)
+    assert.ok(a.vx * dir > 0 && (a.x - back) * dir > 0)
+    tick(a, 0.25)
+    assert.equal(a.vx, 0)
+    assert.ok((stop - a.x) * dir > 0 && (a.x - back) * dir > 0)
+  }
+})
+
+test('flight corrections respect wind drift and new steering cancels the rebound', (physics) => {
+  const a = fly(physics)
+  a.wind = 2
+  tick(a, 0.65, 1)
+  tick(a, 0.6)
+  assert.ok(a.vx < a.wind)
+  const before = a.vx
+  tick(a, 1 / 120, 1)
+  assert.ok(a.vx > before)
+  tick(a, 2)
+  assert.equal(a.vx, a.wind)
+})
+
+test('climb and descent coast to hover in 0.7 seconds', (physics) => {
+  for (const dir of [-1, 1]) {
+    const a = fly(physics)
+    a.y = 25
+    tick(a, 0.6, 0, dir)
+    assert.equal(a.vy, dir * 11.1)
+    const start = a.y
+    tick(a, 0.35)
+    assert.ok(Math.abs(a.vy - dir * 5.55) < 1e-6)
+    tick(a, 0.35)
+    assert.ok(Math.abs(a.vy) < 1e-6)
+    assert.ok(Math.abs((a.y - start) * dir - 3.885) < 0.05)
+  }
+})
+
+test('wind drifts, reverse pitches tail down and a held reverse turns', (physics) => {
+  const a = fly(physics)
   a.wind = 3
   tick(a, 0.65)
   assert.ok(a.x > 1)
@@ -128,39 +338,40 @@ test('wind drifts, reverse pitches tail down and a held reverse turns', () => {
   assert.equal(a.dir, -1)
   assert.ok(a.tilt < 0)
 })
-test('flight envelope clears walls, roof, ledges and floor', () => {
-  const a = fly()
+test('flight envelope clears walls, roof, ledges and floor', (physics) => {
+  const a = fly(physics)
   tick(a, 4, 1)
   assert.ok(a.x < 24)
-  tick(a, 6, 0, 1)
+  tick(a, 9, 0, 1)
   assert.ok(a.y <= roof - 2.8)
   assert.equal(a.rpm, 20)
-  tick(a, 8, 1)
-  assert.ok(a.x <= width - 4)
+  tick(a, 25, 1)
+  assert.ok(a.x <= width - 4 && a.x > width - 7)
   tick(a, 4, 0, -1)
-  assert.equal(a.y, 25)
+  assert.equal(a.y, 49)
   a.action('KeyT')
   tick(a, 3)
   assert.ok(a.grounded)
-  assert.equal(a.y, 23)
+  assert.equal(a.y, 47)
   assert.equal(a.health, 100)
 })
-test('deck underside stops both rotor and walker', () => {
-  const a = fly()
-  tick(a, 0.8, 0, 1)
-  tick(a, 7, 1)
+test('deck underside stops both rotor and walker', (physics) => {
+  const a = fly(physics)
+  // Coast into the gap above the first deck and below the second.
+  tick(a, 0.4, 0, 1)
+  tick(a, 4, 1)
   assert.ok(a.x > 60)
   tick(a, 2, 0, 1)
   assert.ok(a.y <= 10.8)
   a.action('KeyT')
   tick(a, 3)
   assert.equal(a.y, 0)
-  a.action('Space')
+  a.action('ArrowUp')
   tick(a, 0.6)
   assert.ok(a.y < 4)
 })
-test('landing locks gear and transformation through rotor stop and restart', () => {
-  const a = fly()
+test('landing locks gear and transformation through rotor stop and restart', (physics) => {
+  const a = fly(physics)
   a.action('KeyL')
   assert.equal(a.mode, 'flight')
   a.action('KeyD')
@@ -178,8 +389,8 @@ test('landing locks gear and transformation through rotor stop and restart', () 
   assert.equal(a.mode, 'flight')
   assert.equal(a.rpm, 20)
 })
-test('safe, damaging, cumulative and fatal falls, followed by restart', () => {
-  const a = fly()
+test('safe, damaging, cumulative and fatal falls, followed by restart', (physics) => {
+  const a = fly(physics)
   function drop(y) {
     a.y = y
     a.action('KeyT')
@@ -188,23 +399,23 @@ test('safe, damaging, cumulative and fatal falls, followed by restart', () => {
   drop(safeHeight)
   assert.equal(a.health, 100)
   a.action('KeyT')
-  tick(a, 2)
+  tick(a, 3.4)
   drop(14)
   assert.ok(a.health > 0 && a.health < 100)
   a.action('KeyT')
-  tick(a, 2)
+  tick(a, 3.4)
   drop(14)
   assert.equal(a.mode, 'broken')
   a.action('KeyR')
   assert.equal(a.health, 100)
   a.action('KeyT')
-  tick(a, 2)
+  tick(a, 3.4)
   drop(fatalHeight)
   assert.equal(a.health, 0)
 })
-test('changing response alters acceleration and braking while speed settles', () => {
-  const a = new Arena(),
-    b = new Arena()
+test('changing response alters acceleration and braking while speed settles', (physics) => {
+  const a = new Arena(physics),
+    b = new Arena(physics)
   a.response = 0.6
   b.response = 2
   tick(a, 0.5, 1)
@@ -218,27 +429,43 @@ test('changing response alters acceleration and braking while speed settles', ()
   assert.equal(b.gait.state, 'idle')
 })
 
-test('jump crouches on planted boots, ignores repeated presses and extends into liftoff', () => {
-  const a = new Arena()
-  a.action('Space')
+test('jump crouches on planted boots, ignores repeated presses and extends into liftoff', (physics) => {
+  const a = new Arena(physics)
+  a.action('ArrowUp')
   tick(a, 0.14)
   assert.ok(a.grounded && a.jumpDip > 0.5)
-  a.action('Space')
+  a.action('ArrowUp')
   tick(a, 0.07)
   assert.ok(a.grounded && a.jumpDip < 0.04)
   tick(a, 0.02)
   assert.ok(!a.grounded && a.vy > 12 && a.y > 0)
 })
 
-test('support boot stays fixed in world space through push-off, cruising and braking', () => {
+test('only runs longer than a second extend the full stopping distance by 30%', (physics) => {
+  for (const dir of [-1, 1])
+    for (const ticks of [90, 120, 121, 130, 155, 175]) {
+      const a = new Arena(physics)
+      a.dir = dir
+      tick(a, ticks / 120, dir, 0, true)
+      const start = a.x
+      const g = a.gait
+      const ordinary = (g.progress === 1 ? 0 : g.distance - g.travel) + g.nextReach
+      tick(a, 1)
+      assert.equal(a.gait.state, 'idle')
+      const ratio = dir * (a.x - start) / ordinary
+      assert.ok(Math.abs(ratio - (ticks > 120 ? 1.3 : 1)) < 1e-6)
+    }
+})
+
+test('support boot stays fixed through push-off, cruising and non-sliding braking', (physics) => {
   const rig = build(new Scene(), () => {})
   const feet = rig.root.getObjectsByProperty('name', 'boot')
   for (const run of [false, true]) {
-    const a = new Arena()
+    const a = new Arena(physics)
     let side, anchor
     for (let i = 0; i < 260; i++) {
       const last = a.x
-      a.step(1 / 120, { dx: i < 130 ? 1 : 0, run })
+      a.step(1 / 120, { dx: i < 120 ? 1 : 0, run })
       const g = a.gait
       rig.walker(0, g.phase, g.stride, g.run, g)
       rig.root.position.x = a.x
@@ -255,9 +482,9 @@ test('support boot stays fixed in world space through push-off, cruising and bra
     assert.equal(a.vx, 0)
   }
 })
-test('held reversals exchange pivot feet and continue the stride without standing idle', () => {
+test('held reversals exchange pivot feet and continue the stride without standing idle', (physics) => {
   for (const run of [false, true]) {
-    const a = new Arena()
+    const a = new Arena(physics)
     tick(a, 0.85, 1, 0, run)
     for (const dir of [-1, 1]) {
       const sides = new Set()
@@ -275,14 +502,17 @@ test('held reversals exchange pivot feet and continue the stride without standin
   }
 })
 
-test('ground ends at the drawn lip and side clearance never teleports a falling walker', () => {
+test('ground ends at the drawn lip and side clearance never teleports a falling walker', (physics) => {
   for (const dir of [1, -1])
     for (const [edge, top] of [
       [28, 6.5],
       [60, 15],
       [96, 23],
+      [132, 31],
+      [168, 39],
+      [204, 47],
     ]) {
-      const a = new Arena()
+      const a = new Arena(physics)
       a.x = dir * (edge + 1.95)
       a.y = top
       a.dir = -dir
@@ -301,18 +531,21 @@ test('ground ends at the drawn lip and side clearance never teleports a falling 
     }
 })
 
-test('all three ledges are targeted during compression and caught while rising', () => {
+test('all six ledges are targeted during compression and caught while rising', (physics) => {
   for (const dir of [1, -1])
     for (const [edge, base, top] of [
       [28, 0, 6.5],
       [60, 6.5, 15],
       [96, 15, 23],
+      [132, 23, 31],
+      [168, 31, 39],
+      [204, 39, 47],
     ]) {
-      const a = new Arena()
+      const a = new Arena(physics)
       a.dir = dir
       a.x = dir * (edge - 1.65)
       a.y = base
-      a.action('Space')
+      a.action('ArrowUp')
       tick(a, 0.15)
       assert.equal(a.grab.edge, dir * edge)
       assert.ok(a.jumpDip > 0.48)
@@ -325,9 +558,9 @@ test('all three ledges are targeted during compression and caught while rising',
       assert.ok(a.grounded && a.y === top && dir * a.x > edge)
     }
 })
-test('flight sparks fire once per impact, at the wall or ceiling beyond the buffer', () => {
+test('flight sparks fire once per impact, at the wall or ceiling beyond the buffer', (physics) => {
   for (const dir of [-1, 1]) {
-    const a = fly(),
+    const a = fly(physics),
       hits = []
     a.onImpact = (hit) => hits.push(hit)
     tick(a, 4, dir)
@@ -337,18 +570,18 @@ test('flight sparks fire once per impact, at the wall or ceiling beyond the buff
     tick(a, 0.45, -dir)
     tick(a, 2, dir)
     assert.equal(hits.length, 2)
-    tick(a, 6, 0, 1)
+    tick(a, 9, 0, 1)
     assert.equal(hits.length, 3)
     assert.equal(hits[2].y, roof)
     assert.equal(hits[2].ny, -1)
     assert.equal(a.health, 100)
   }
 })
-test('walker sparks occur only at damaging touchdowns', () => {
-  const a = new Arena(),
+test('walker sparks occur only at damaging touchdowns', (physics) => {
+  const a = new Arena(physics),
     hits = []
   a.onImpact = (hit) => hits.push(hit)
-  a.action('Space')
+  a.action('ArrowUp')
   tick(a, 2)
   assert.equal(hits.length, 0)
   a.x = 40
@@ -361,9 +594,9 @@ test('walker sparks occur only at damaging touchdowns', () => {
   assert.equal(hits[0].ny, 1)
   assert.ok(a.health < 100)
 })
-test('helicopter heading, pitch and position stay continuous through both reversals', () => {
+test('helicopter heading, pitch and position stay continuous through both reversals', (physics) => {
   for (const dir of [1, -1]) {
-    const a = fly()
+    const a = fly(physics)
     a.dir = dir
     a.x = dir * 7
     for (let i = 0; i < 160; i++) {
@@ -375,7 +608,7 @@ test('helicopter heading, pitch and position stay continuous through both revers
         assert.ok(noseZ * dir < -0.99)
       }
       assert.ok(Math.abs(a.tilt - tilt) < 0.006)
-      assert.ok((a.x - x) * dir < 0 && Math.abs(a.x - x) <= 10 / 120 + 1e-7)
+      assert.ok((a.x - x) * dir < 0 && Math.abs(a.x - x) <= 20 / 120 + 1e-7)
     }
     assert.equal(a.dir, -dir)
     assert.equal(a.turn, 0)
@@ -383,9 +616,9 @@ test('helicopter heading, pitch and position stay continuous through both revers
   }
 })
 
-test('kneeling reverses smoothly and stands before moving, jumping or launching', () => {
-  for (const action of ['walk', 'run', 'Space', 'KeyT', 'KeyK']) {
-    const a = new Arena()
+test('kneeling reverses smoothly and stands before moving, jumping or launching', (physics) => {
+  for (const action of ['walk', 'run', 'ArrowUp', 'KeyT', 'KeyK']) {
+    const a = new Arena(physics)
     a.action('KeyK')
     tick(a, 0.6)
     assert.equal(a.knee, 1)
@@ -400,13 +633,13 @@ test('kneeling reverses smoothly and stands before moving, jumping or launching'
     assert.equal(a.knee, 0)
     if (dx) assert.ok(a.x > 0)
     if (action === 'KeyT') assert.equal(a.mode, 'launch')
-    if (action === 'Space') assert.ok(a.jumping)
+    if (action === 'ArrowUp') assert.ok(a.jumping)
   }
 })
 
-test('open jumps keep the arms below the overhead reach', () => {
-  const a = new Arena()
-  a.action('Space')
+test('open jumps keep the arms below the overhead reach', (physics) => {
+  const a = new Arena(physics)
+  a.action('ArrowUp')
   tick(a, 0.17)
   assert.ok(a.grounded && a.jumpReach === 0 && !a.grab)
   tick(a, 0.48)
@@ -416,14 +649,14 @@ test('open jumps keep the arms below the overhead reach', () => {
   tick(a, 0.45)
   assert.ok(a.grounded && a.jumpReach === 0)
 })
-test('10.8 m is safe and 16.2 m is fatal at full integrity', () => {
+test('10.8 m is safe and 16.2 m is fatal at full integrity', (physics) => {
   for (const [height, health] of [
     [10.8, 100],
     [10.81, 99],
     [16.19, 1],
     [16.2, 0],
   ]) {
-    const a = new Arena()
+    const a = new Arena(physics)
     a.grounded = false
     a.y = a.peak = height
     tick(a, 2)
@@ -431,11 +664,11 @@ test('10.8 m is safe and 16.2 m is fatal at full integrity', () => {
   }
 })
 
-test('directional launch accepts either key order but arrows turn without changing momentum', () => {
+test('directional launch accepts either key order but arrows turn without changing momentum', (physics) => {
   for (const dir of [-1, 1]) {
     for (const order of ['arrow first', 'space first', 'vertical']) {
-      const a = new Arena()
-      a.action('Space', order === 'arrow first' ? dir : 0)
+      const a = new Arena(physics)
+      a.action('ArrowUp', order === 'arrow first' ? dir : 0)
       tick(a, 0.05, order === 'space first' ? dir : 0)
       tick(a, 0.23)
       assert.ok(a.jumping)
@@ -449,12 +682,12 @@ test('directional launch accepts either key order but arrows turn without changi
     }
   }
 })
-test('turning away from a ledge cancels the catch without steering the jump', () => {
+test('turning away from a ledge cancels the catch without steering the jump', (physics) => {
   for (const dir of [-1, 1]) {
-    const a = new Arena()
+    const a = new Arena(physics)
     a.dir = dir
     tick(a, 0.75, dir, 0, true)
-    a.action('Space')
+    a.action('ArrowUp')
     tick(a, 0.26)
     const vx = a.vx
     tick(a, 0.14, -dir)
@@ -465,15 +698,18 @@ test('turning away from a ledge cancels the catch without steering the jump', ()
   }
 })
 
-test('walk and run off every deck without losing the stride or skipping the fall', () => {
+test('walk and run off every deck with a fresh fall clock and no airborne steps', (physics) => {
   for (const dir of [-1, 1])
     for (const run of [false, true])
       for (const [edge, top, floor] of [
         [28, 6.5, 0],
         [60, 15, 6.5],
         [96, 23, 15],
+        [132, 31, 23],
+        [168, 39, 31],
+        [204, 47, 39],
       ]) {
-        const a = new Arena()
+        const a = new Arena(physics)
         a.x = -dir * (edge + 4)
         a.y = top
         a.dir = dir
@@ -487,21 +723,23 @@ test('walk and run off every deck without losing the stride or skipping the fall
           if (!a.grounded) {
             if (frames++ < 25) {
               assert.equal(a.gait, gait)
-              assert.notEqual(a.gait.phase, phase)
-              assert.equal(a.fallingStride, 1)
+              if (frames > 1) assert.equal(a.gait.phase, phase)
+              assert.equal(a.walkedOff, true)
+              assert.ok(Math.abs(a.airTime - frames / 120) < 1e-6)
             }
           } else if (frames) break
         }
         assert.ok(frames > 80 && a.grounded && a.y === floor)
+        assert.equal(a.walkedOff, false)
       }
 })
 
-test('walking and running preserve horizontal launch velocity on key release', () => {
+test('walking and running preserve horizontal launch velocity on key release', (physics) => {
   for (const run of [false, true]) {
-    const a = new Arena()
+    const a = new Arena(physics)
     tick(a, 0.72, 1, 0, run)
     const vx = a.vx
-    a.action('Space')
+    a.action('ArrowUp')
     tick(a, 0.55)
     assert.ok(a.jumping && vx > 3)
     assert.equal(a.vx, vx)
@@ -509,15 +747,15 @@ test('walking and running preserve horizontal launch velocity on key release', (
     assert.equal(a.vx, vx)
   }
 })
-test('moving jump keeps every step of horizontal travel through the crouch and liftoff', () => {
+test('moving jump keeps every step of horizontal travel through the crouch and liftoff', (physics) => {
   for (const dir of [-1, 1])
     for (const run of [false, true])
       for (const held of [false, true]) {
-        const a = new Arena()
+        const a = new Arena(physics)
         a.dir = dir
         tick(a, 0.78, dir, 0, run)
         const { vx, x } = a
-        a.action('Space')
+        a.action('ArrowUp')
         for (let i = 1; i <= 42; i++) {
           tick(a, 1 / 120, held ? dir : 0, 0, run)
           assert.equal(a.vx, vx)
@@ -526,14 +764,14 @@ test('moving jump keeps every step of horizontal travel through the crouch and l
         assert.ok(a.jumping)
       }
 })
-test('both boots stay planted through moving jump compression and runs lean farther', () => {
+test('both boots stay planted through moving jump compression and runs lean farther', (physics) => {
   const rig = build(new Scene(), () => {})
   const boots = rig.root.getObjectsByProperty('name', 'boot')
   const lean = []
   for (const run of [false, true]) {
-    const a = new Arena()
+    const a = new Arena(physics)
     tick(a, 0.75, 1, 0, run)
-    a.action('Space')
+    a.action('ArrowUp')
     tick(a, 0.075, 1, 0, run)
     let anchors, startHeight
     for (let i = 0; i < 17; i++) {
@@ -563,15 +801,15 @@ test('both boots stay planted through moving jump compression and runs lean fart
   }
   assert.ok(lean[1] > lean[0] + 0.1)
 })
-test('moving jumps carry the stride past takeoff and never grab a lip', () => {
+test('moving jumps carry the stride past takeoff and never grab a lip', (physics) => {
   for (const dir of [-1, 1])
     for (const run of [false, true]) {
-      const a = new Arena()
+      const a = new Arena(physics)
       a.dir = dir
       a.x = dir * (28 - (run ? 10 : 4))
       tick(a, 0.75, dir, 0, run)
       const lead = -a.gait.side
-      a.action('Space')
+      a.action('ArrowUp')
       tick(a, 0.7)
       assert.equal(a.jumpPose.lead, lead)
       assert.ok(a.jumpPose.tuck > 0.9 && !a.jumpReach)
@@ -579,25 +817,26 @@ test('moving jumps carry the stride past takeoff and never grab a lip', () => {
       assert.ok(a.grounded && a.y === 0 && a.mode === 'walker')
     }
 })
-test('short approach step aligns a standing jump from either side of the ideal gap', () => {
+test('short approach step aligns a standing jump from either side of the ideal gap', (physics) => {
   for (const gap of [0.4, 2.95]) {
-    const a = new Arena()
+    const a = new Arena(physics)
     a.x = 60 - gap
     a.y = 6.5
-    a.action('Space')
+    a.action('ArrowUp')
     assert.ok(a.alignment)
+    assert.equal(a.jumpReach, 0)
     tick(a, 1.55)
     assert.equal(a.mode, 'climb')
     assert.ok(a.startY > 15 - 3.8)
   }
 })
-test('jetpack restarts in air and runs for 15 seconds with a minute refill', () => {
-  const a = new Arena()
-  a.action('Space')
+test('jetpack restarts in air and runs for 15 seconds with a minute refill', (physics) => {
+  const a = new Arena(physics)
+  a.action('ArrowUp')
   tick(a, 0.95)
   assert.ok(a.vy < 0 && a.fuel === 15)
   const press = (n) => {
-    for (let i = 0; i < n * 120; i++) a.step(1 / 120, { space: true, dx: -1 })
+    for (let i = 0; i < n * 120; i++) a.step(1 / 120, { dy: 1, dx: -1 })
   }
   press(0.4)
   assert.ok(a.jet && a.vy > 0 && a.x === 0)
@@ -611,8 +850,8 @@ test('jetpack restarts in air and runs for 15 seconds with a minute refill', () 
   tick(a, 30)
   assert.ok(a.fuel > 14.999)
 })
-test('helicopter uses a full tank in 45 seconds then returns to walker', () => {
-  const a = fly()
+test('helicopter uses a full tank in 45 seconds then returns to walker', (physics) => {
+  const a = fly(physics)
   a.fuel = 15
   tick(a, 44.9)
   assert.equal(a.mode, 'flight')
@@ -620,9 +859,9 @@ test('helicopter uses a full tank in 45 seconds then returns to walker', () => {
   assert.equal(a.mode, 'return')
   assert.equal(a.fuel, 0)
 })
-test('wall impact eases out the stride and rebounds just once per sustained press', () => {
+test('wall impact eases out the stride and rebounds just once per sustained press', (physics) => {
   for (const dir of [-1, 1]) {
-    const a = new Arena()
+    const a = new Arena(physics)
     a.dir = dir
     for (let i = 0; i < 1300 && !a.rebound; i++) a.step(1 / 120, { dx: dir })
     assert.ok(a.rebound)

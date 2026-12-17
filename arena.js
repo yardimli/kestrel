@@ -1,3 +1,4 @@
+import { rotorExtensionStart } from './rotor.js'
 import { solids, width, roof } from './map.js'
 import { GroundGait as Gait } from './ground-gait.js'
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
@@ -8,6 +9,23 @@ const plantTime = 0.065
 const walkRadius = 1.65,
   walkHeight = 5.55,
   rotorRadius = 4.22
+// Free flight uses separate acceleration and coast times. Doubling the
+// speed with the same horizontal coast time doubles the stopping distance.
+const flightSpeed = 20,
+  verticalSpeed = 11.1,
+  horizontalRamp = 1,
+  horizontalCoast = 10 / 14,
+  verticalRamp = 0.46,
+  verticalCoast = 0.7
+// The mechanical pose completes in 1.68 s. Airborne launches skip the
+// planted crouch and leg drive, starting at the liftoff pose.
+const defaultGravity = 24,
+  descentScale = 0.5,
+  rotorCatchSeconds = 0.5,
+  hoverRecoverySeconds = 0.6,
+  liftoff = 0.28,
+  launchSeconds = 1.68,
+  hipHeight = 2.64
 export const safeHeight = 10.8,
   fatalHeight = 16.2
 const overlaps = (x, r, p) => x + r > p.left + 1e-6 && x - r < p.right - 1e-6
@@ -32,7 +50,26 @@ function clear(x, r, low, high) {
 
 // Walker height is measured from the soles. In flight y is the rotorcraft
 // body centre. Convert between them only when the mechanical pose changes.
+export const classicPhysics = { floorAt, ceilingAt, clear, obstacles: () => solids }
+
 export class Arena {
+  constructor(physics = classicPhysics) {
+    this.physics = physics
+  }
+  gravity = defaultGravity
+  friction = 1
+
+  // Game coordinates use the boots in walker mode and the body centre
+  // during flight. The kinematic hull follows the active safety envelope.
+  get collisionBox() {
+    const { x, y, mode } = this
+    if (mode === 'walker' || mode === 'climb' || (mode === 'broken' && !this.launchHit))
+      return { x, y: y + walkHeight / 2, radius: walkRadius, halfHeight: walkHeight / 2 }
+    const below = mode === 'launch'
+      ? hipHeight - 2 * ease(clamp((this.launchProgress - 0.36) / 0.34, 0, 1))
+      : Math.min(2, Math.max(0.64, y - this.ground))
+    return { x, y: y + (2.8 - below) / 2, radius: rotorRadius, halfHeight: (2.8 + below) / 2 }
+  }
   x = 0
   y = 0
   vx = 0
@@ -80,6 +117,9 @@ export class Arena {
   overheadContact = false
   wind = 0
   response = 1
+  sprintSeconds = 0
+  sprintExit = false
+  brakeSlide = 0
   gear = 0
   down = false
   rpm = 0
@@ -133,26 +173,23 @@ export class Arena {
     if (this.airFacing !== null) return -Math.PI * ease((1 - this.airFacing) / 2)
     return (this.dir === 1 ? 0 : -Math.PI) - this.dir * Math.PI * (this.gait.yaw || 0)
   }
-  // Keep stepping as the supporting boot clears the lip. Blend both
-  // legs into the landing pose over the last part of the descent.
-  get fallingStride() {
-    if (this.grounded || this.jumping || !this.gait.stride) return 0
-    return ease(clamp(this.altitude / 3.5, 0, 1))
-  }
+  // A walk-off skips takeoff. Keep its own clock and horizontal momentum.
+  walkedOff = false
   get departureLip() {
+    if (!this.walkedOff) return null
     const side = Math.sign(this.vx)
     const deck = solids.find(
       (p) => p.top === this.peak && Math.abs(this.x - (side > 0 ? p.right : p.left)) < 2.4,
     )
     if (!deck) return null
     const edge = side > 0 ? deck.right : deck.left
-    return { gap: side * (this.x - edge), drop: deck.top - this.y, side, yaw: this.walkerYaw }
+    return { edge, top: deck.top, side }
   }
   reachTime = 0
   rebound = null
   blockedDir = 0
 
-  // A direction pressed together with Space works even if no simulation
+  // A direction pressed together with Up works even if no simulation
   // frame ran between key presses. Only the crouch can add momentum.
   jumpDirection(dx) {
     if (this.grab || !this.windup || !dx || Math.abs(this.takeoffVX) > 0.45) return
@@ -167,7 +204,7 @@ export class Arena {
   // Only a stationary jump at a lip reaches overhead. Sweep the
   // hands down to the edge during the last part of the rise.
   get jumpReach() {
-    return this.grab ? (this.windup ? ease(Math.min(1, this.windup / 0.18)) : 1) : 0
+    return this.grab && !this.alignment ? (this.windup ? ease(Math.min(1, this.windup / 0.18)) : 1) : 0
   }
   get jumpDip() {
     // A second push-off reverses the recovery from the current pelvis
@@ -193,6 +230,14 @@ export class Arena {
     }
     const u = this.windup / 0.22
     return 0.53 * (u < 0.65 ? ease(u / 0.65) : 1 - ease((u - 0.65) / 0.35))
+  }
+  // The clip's vertical root track is normalized to the remaining rise.
+  // The simulation can still run before assets load or without a renderer.
+  get climbPhase() {
+    return clamp(this.age / 1.02, 0, 1)
+  }
+  climbLift(u) {
+    return ease(clamp((u - 0.21) / 0.49, 0, 1))
   }
   grab = null
   gait = new Gait()
@@ -220,6 +265,10 @@ export class Arena {
     this.overheadContact = false
     // Preserve the amount of hover at the moment landing or return starts.
     this.hoverExit = this.mode === 'flight' ? ease(Math.min(1, this.age / 0.6)) : 0
+    this.walkedOff = false
+    if (mode !== 'broken' && mode !== 'flight') this.launchHit = false
+    this.hoverRecovery = null
+    this.braking = null
     this.mode = mode
     this.age = 0
     this.vx = this.vy = 0
@@ -231,7 +280,7 @@ export class Arena {
     this.noticeTime = 1.5
   }
   get ground() {
-    return floorAt(
+    return this.physics.floorAt(
       this.x,
       this.y,
       this.mode === 'walker' || this.mode === 'climb' ? 0 : rotorRadius,
@@ -240,7 +289,7 @@ export class Arena {
   // Report the surface the narrower walker would actually land on,
   // even when the outer tip of the rotor overlaps a higher deck.
   get dropDistance() {
-    return this.y - floorAt(this.x, this.y)
+    return this.y - this.physics.floorAt(this.x, this.y)
   }
   // Look ahead during knee compression, before the hands can touch the lip.
   ledgeAhead() {
@@ -249,7 +298,7 @@ export class Arena {
       const gap = (edge - this.x) * this.dir
       const rise = p.top - this.y
       if (gap < -0.55 || gap > 3.15 || rise < 1 || rise > 8.65) continue
-      if (clear(edge, 3.9, p.top, p.top + walkHeight)) return { edge, top: p.top }
+      if (this.physics.clear(edge, 3.9, p.top, p.top + walkHeight)) return { edge, top: p.top }
     }
     return null
   }
@@ -262,8 +311,8 @@ export class Arena {
   // One-shot actions are delivered on keydown, never polled from held keys.
   action(key, dx = 0) {
     if (key === 'KeyR') {
-      const { wind, response } = this
-      Object.assign(this, new Arena(), { wind, response })
+      const { wind, response, gravity, friction } = this
+      Object.assign(this, new Arena(this.physics), { wind, response, gravity, friction })
       return
     }
     if (this.alignment) return
@@ -276,12 +325,12 @@ export class Arena {
       this.kneeling = !this.kneeling
       return
     }
-    if ((key === 'KeyT' || key === 'Space') && (this.knee > 0 || this.kneeling)) {
+    if ((key === 'KeyT' || key === 'ArrowUp') && (this.knee > 0 || this.kneeling)) {
       this.kneeling = false
       this.queuedAction = key
       return
     }
-    if (this.mode === 'walker' && key === 'Space' && this.grounded && !this.windup) {
+    if (this.mode === 'walker' && key === 'ArrowUp' && this.grounded && !this.windup) {
       // Commit once, including the short interval when both boots still touch the floor.
       this.peak = this.y
       this.initialDip = this.landingDip + (this.rebound ? this.gait.dip : 0)
@@ -315,7 +364,7 @@ export class Arena {
     }
     if (this.mode === 'walker' && key === 'KeyT') {
       const base = this.y
-      if (!clear(this.x, rotorRadius, base, base + 8.1))
+      if (!this.physics.clear(this.x, rotorRadius, base, base + (this.grounded ? 8.1 : walkHeight)))
         return this.hint('Move clear of walls or overhead decks')
       this.windup = 0
       this.dropHeight = 0
@@ -329,7 +378,18 @@ export class Arena {
       this.jumpStep = null
       this.assisted = false
       this.jet = false
+      const velocity = this.vy
+      this.launchFloor = this.physics.floorAt(this.x, base, rotorRadius)
+      this.launchCeiling = this.physics.ceilingAt(this.x, base, rotorRadius)
       this.enter('launch')
+      // Convert from boot height to the body pivot without losing velocity.
+      this.y = base + hipHeight
+      this.vy = this.fromGround ? 0 : velocity
+      this.freeFallSpeed = this.vy
+      this.launchTime = 0
+      this.launchPeak = Math.min(this.launchFloor + 7.3, this.launchCeiling - 2.8)
+      // A lower ceiling leaves less room to fall. Crest a little later.
+      this.launchCrest = 0.54 + (this.launchFloor + 7.3 - this.launchPeak) * 0.05
       this.gait = new Gait()
       this.grounded = false
       this.jumping = false
@@ -350,7 +410,7 @@ export class Arena {
         !solids.some((p) => p.top === ground && this.x - 1.65 >= p.left && this.x + 1.65 <= p.right)
       )
         return this.hint('Center both wheels over a deck')
-      if (!clear(this.x, rotorRadius, ground, ground + 6.6))
+      if (!this.physics.clear(this.x, rotorRadius, ground, ground + 6.6))
         return this.hint('More overhead clearance needed')
       this.base = ground
       this.startY = this.y
@@ -358,7 +418,7 @@ export class Arena {
     }
     if (key === 'KeyT') {
       const floor = this.ground
-      const ceiling = ceilingAt(this.x, this.y, rotorRadius)
+      const ceiling = this.physics.ceilingAt(this.x, this.y, rotorRadius)
       if (ceiling - floor < 6.5) return this.hint('Move to an open bay')
       this.startY = this.y
       this.dropHeight = this.dropDistance
@@ -374,7 +434,7 @@ export class Arena {
     const intended = this.x + this.vx * dt
     let x = clamp(intended, -width + r, width - r)
     let wall = null
-    for (const p of solids) {
+    for (const p of this.physics.obstacles(x, r, low, high)) {
       if (low >= p.top - 1e-6 || high <= p.bottom + 1e-6 || !overlaps(x, r, p)) continue
       // A boot can leave a deck before the entire body clears its edge.
       // Allow outward travel and progressively restore the side margin,
@@ -401,7 +461,7 @@ export class Arena {
           y: wall ? clamp(this.y, wall.bottom, wall.top) : this.y,
           nx: -side,
           ny: 0,
-          strength: Math.min(1, Math.abs(this.vx) / 10),
+          strength: Math.min(1, Math.abs(this.vx) / flightSpeed),
         })
       }
       if (side || this.vx * this.wallContact < 0) this.wallContact = side
@@ -432,6 +492,10 @@ export class Arena {
     }
   }
   step(dt, input = {}) {
+    this.simulate(dt, input)
+    this.physics.step?.(dt, this)
+  }
+  simulate(dt, input) {
     this.age += dt
     this.turn = Math.max(0, this.turn - dt)
     this.noticeTime -= dt
@@ -440,7 +504,7 @@ export class Arena {
       dy = input.dy || 0
     this.gear = approach(this.gear, Number(this.down), dt * 1.65)
     const helicopter = ['flight', 'landing', 'takeoff'].includes(this.mode)
-    const thrust = this.mode === 'walker' && !this.grounded && input.space
+    const thrust = this.mode === 'walker' && !this.grounded && dy > 0
     this.jet = !!thrust && this.fuel > 0
     const rate = helicopter
       ? -1 / 3
@@ -452,43 +516,52 @@ export class Arena {
     this.fuel = clamp(this.fuel + rate * dt, 0, 15)
     if (this.fuel < 1e-9) this.fuel = 0
     if (this.mode === 'flight' && !this.fuel) this.action('KeyT')
+    // Use simulation time so slow motion and gait speed cannot change the
+    // one-second threshold. Interruptions clear the run without a slide.
+    const walking = this.mode === 'walker' && this.grounded && !this.windup &&
+      !this.alignment && !this.rebound && !this.knee && !this.kneeling &&
+      this.gait.state !== 'turning' && this.blockedDir !== this.dir && dx !== -this.dir
+    if (!walking || (dx && input.run)) {
+      this.sprintExit = false
+      this.brakeSlide = 0
+      this.sprintSeconds = walking ? this.sprintSeconds + dt : 0
+    } else if (this.sprintSeconds) {
+      this.sprintExit = this.sprintSeconds > 1 + 1e-9
+      this.sprintSeconds = 0
+      if (this.sprintExit && !dx) {
+        // Include the unfinished stride so the stop is 30% longer at any phase.
+        const g = this.gait
+        const remaining = g.progress === 1 ? 0 : g.distance - g.travel
+        this.brakeSlide = (0.3 * (remaining + g.nextReach)) / this.friction
+      }
+    }
+    if (dx || this.gait.state === 'idle') this.brakeSlide = 0
     switch (this.mode) {
       case 'walker':
         this.walk(dt, dx, input.run)
         break
       case 'climb': {
-        const u = clamp(this.age / 1.02, 0, 1)
-        // Swing out slightly under the grip, then bring the shoulders over
-        // the edge. The feet cross the wall only after clearing the deck.
-        const pull = ease(clamp((u - 0.07) / 0.66, 0, 1))
-        const over = ease(clamp((u - 0.54) / 0.46, 0, 1))
-        this.y =
-          this.startY +
-          (this.base - this.startY) * pull +
-          0.25 * Math.sin(Math.PI * clamp((u - 0.5) / 0.5, 0, 1))
-        const close =
-          (Math.abs(this.grab.edge - this.startX) - 1.32) * ease(clamp((u - 0.1) / 0.44, 0, 1))
-        this.x =
-          this.startX +
-          this.dir * (close - 0.12 * Math.sin(Math.PI * clamp(u / 0.29, 0, 1)) + 3.25 * over)
+        const u = this.climbPhase
+        const lift = this.climbLift(u)
+        // Draw the shoulders in over the hands, then step onto the deck.
+        // Cross the lip only once the boots have cleared its top surface.
+        const pull = ease(clamp((u - 0.16) / 0.36, 0, 1))
+        const step = ease(clamp((u - 0.55) / 0.45, 0, 1))
+        const gap = (this.grab.edge - this.startX) * this.dir
+        this.x = this.startX + this.dir * ((gap - 1.16) * pull + 3.05 * step)
+        this.y = this.startY + (this.base - this.startY) * lift + 0.24 * Math.sin(Math.PI * step)
         if (u === 1) {
           this.y = this.base
           this.grab = null
           this.grounded = true
           this.enter('walker')
-          this.recover = 0.44
-          this.contactDip = 0
-          this.impact = 0.2
+          this.recover = 0
         }
         break
       }
-      case 'launch': {
-        const u = Math.min(1, this.age / 1.68)
-        this.y = this.base + 4.45 * ease(u)
-        this.rpm = 29 * ease(clamp((u - 0.71) / 0.29, 0, 1))
-        if (u === 1) this.enter('flight')
+      case 'launch':
+        this.launch(dt)
         break
-      }
       case 'return': {
         const u = Math.min(1, this.age / 1.52)
         // Ease up with rotor lift, then descend continuously into free fall.
@@ -542,6 +615,80 @@ export class Arena {
       this.rpm = approach(this.rpm, rate, dt * 30)
     }
   }
+  launchHit = false
+  get launchProgress() {
+    return Math.min(1, (this.fromGround ? 0 : liftoff) + this.launchTime / launchSeconds)
+  }
+  launch(dt) {
+    // Slow only the descent. Advance the pose and the ballistic trajectory
+    // together so the blades catch at the same height as before.
+    const descending = this.fromGround
+      ? this.launchProgress >= this.launchCrest
+      : this.freeFallSpeed <= 0
+    const scale = descending ? descentScale : 1
+    const elapsed = dt * scale
+    this.launchTime += elapsed
+    const u = this.launchProgress
+    const floor = this.launchFloor
+    // Ramp lift from zero as the blades extend. Keep integrating gravity
+    // beneath that ramp so the first spinning frame still falls freely.
+    const spinTime = (u - rotorExtensionStart) * launchSeconds
+    const lift = ease(clamp(spinTime / rotorCatchSeconds, 0, 1))
+    this.rpm = 29 * lift
+    if (this.fromGround) {
+      const peak = this.launchPeak
+      const crest = this.launchCrest
+      if (u <= crest) {
+        const rise = clamp((u - liftoff) / (crest - liftoff), 0, 1)
+        const previous = this.y
+        this.y = peak - (peak - floor - hipHeight) * (1 - rise) ** 2
+        this.vy = (this.y - previous) / dt
+      } else {
+        this.vy = -this.gravity * (u - crest) * launchSeconds * (1 - lift) * scale
+        // Keep a planned ground launch inside the rotor buffer even at high gravity.
+        this.y = Math.max(floor + 2, this.y + this.vy * dt)
+        if (this.y === floor + 2) this.vy = 0
+      }
+    } else {
+      // The lowest part changes from boot to belly as the legs retract.
+      const clearance = hipHeight - 2 * ease(clamp((u - 0.36) / 0.34, 0, 1))
+      if (!this.launchHit) {
+        this.freeFallSpeed -= this.gravity * elapsed
+        // Ease an existing fall into the slower rate without a speed cut.
+        const carry = ease(clamp(this.age / 0.12, 0, 1))
+        this.vy = this.freeFallSpeed * (1 - lift) * (1 - (1 - scale) * carry)
+        this.y += this.vy * dt
+        if (this.y > this.launchCeiling - 2.8) {
+          this.y = this.launchCeiling - 2.8
+          this.freeFallSpeed = this.vy = Math.min(0, this.vy)
+        }
+        if (this.y <= floor + clearance) {
+          // Charge once, even when the remaining assembly takes many frames.
+          this.launchHit = true
+          const severity = clamp(this.vy ** 2 / (48 * fatalHeight), 0, 1)
+          const damage = Math.max(5, Math.ceil(100 * severity))
+          this.health = Math.max(0, this.health - damage)
+          this.onImpact?.({ x: this.x, y: floor, nx: 0, ny: 1, strength: Math.max(0.35, severity) })
+          this.hint('Transformation impact   -' + damage + '% integrity')
+          this.vy = 0
+        }
+      }
+      if (this.launchHit) this.y = floor + clearance
+    }
+    if (u < 1) return
+    if (!this.health) {
+      this.rpm = 0
+      this.enter('broken')
+      return
+    }
+    // Assembly is complete before the rotor has fully arrested the fall.
+    // Preserve descent across the mode change instead of resetting velocity.
+    const descent = this.vy
+    this.enter('flight')
+    this.vy = descent
+    if (this.fromGround) this.hoverRecovery = { start: this.y, speed: descent, target: floor + 4.45 }
+    if (this.launchHit) this.noticeTime = 1.2
+  }
   walk(dt, dx, run) {
     if (this.grounded) {
       // Take two small steps to put the shoulders within reach of the lip.
@@ -590,7 +737,7 @@ export class Arena {
       const target = dx === this.dir ? (run ? 2 : 1) : 0
       const distance = turning
         ? this.gait.pivot(dt, run, this.response)
-        : this.gait.advance(dt, target, this.response)
+        : this.gait.advance(dt, target, this.response, this.brakeSlide, this.friction)
       this.vx = ((turning ? -this.dir : this.dir) * distance) / dt
       if (this.windup && !turning && this.jumpStep?.anchor !== undefined) this.vx = this.takeoffVX
       if (turning && this.gait.state !== 'turning') this.dir *= -1
@@ -628,18 +775,17 @@ export class Arena {
           this.peak = this.y
           this.vx = this.takeoffVX
           this.airTime = 0
-          this.vy = this.grab ? Math.sqrt(48 * (this.grab.top - this.y - 3.55)) : 13.3
+          this.vy = this.grab ? Math.sqrt(2 * this.gravity * (this.grab.top - this.y - 3.55)) : 13.3
           this.gait = new Gait()
         }
       }
     } else {
-      // Continue the last step or pivot without adding ground travel.
+      // Finish a pivot without continuing the ground stride.
       if (this.gait.state === 'turning') {
         this.gait.pivot(dt, run, this.response)
         if (this.gait.state !== 'turning') this.dir *= -1
       } else {
         if (!this.grab) this.turnInAir(dt, dx)
-        if (this.gait.stride) this.gait.advance(dt, this.gait.run > 0.5 ? 2 : 1, this.response)
       }
       this.horizontal(dt, walkRadius, this.y, this.y + (this.grab ? 6.5 : walkHeight))
     }
@@ -648,6 +794,8 @@ export class Arena {
       this.windup = 0
       this.grab = null
       this.grounded = false
+      this.walkedOff = true
+      this.airTime = 0
       this.peak = this.y
       this.jumping = false
     }
@@ -660,14 +808,14 @@ export class Arena {
         this.reachTime = 0
       }
       this.vy = approach(this.vy, 9, dt * 32)
-    } else this.vy -= 24 * dt
+    } else this.vy -= this.gravity * dt
     // Only an upward crossing can hit an underside. During a walk-off
     // the boots pass below the deck while the torso is still beside it.
     const headroom = this.grab ? 6.5 : walkHeight
     const previousHead = this.y + headroom
     this.y += this.vy * dt
     if (this.vy > 0) {
-      const ceiling = ceilingAt(this.x, previousHead, walkRadius, -1e-6)
+      const ceiling = this.physics.ceilingAt(this.x, previousHead, walkRadius, -1e-6)
       if (this.y + headroom > ceiling) {
         this.y = ceiling - headroom
         this.vy = 0
@@ -679,11 +827,12 @@ export class Arena {
       this.grab = null
       this.gait = new Gait()
       this.contactDip = this.landingDip
+      this.walkedOff = false
       this.grounded = true
       this.jumping = false
       // Braking with the pack reduces the effective fall distance.
       const drop = this.assisted
-        ? this.vy ** 2 / 48
+        ? this.vy ** 2 / (2 * this.gravity)
         : Math.max(this.peak - floor, this.dropHeight || 0)
       this.assisted = false
       this.jet = false
@@ -704,7 +853,7 @@ export class Arena {
       return
     }
     if (!this.jumping || !this.grab) return
-    if (this.vy < 5) this.reachTime = Math.min(0.18, this.reachTime + dt)
+    if (this.vy < Math.max(5, this.gravity * 0.19)) this.reachTime = Math.min(0.18, this.reachTime + dt)
     if (this.vy > 0 || this.gripBlend < 1) return
     this.startX = this.x
     this.startY = this.y
@@ -712,6 +861,32 @@ export class Arena {
     this.jumping = false
     this.gait = new Gait()
     this.enter('climb')
+  }
+  // Brake relative to the air, then rock back once and settle forward.
+  // A held direction replaces any remaining correction immediately.
+  horizontalFlight(dt, dx) {
+    const speed = this.vx - this.wind
+    if (dx) {
+      this.vx = approach(this.vx, dx * flightSpeed + this.wind, dt * flightSpeed / horizontalRamp)
+      this.braking ??= { speed: 0, time: 0 }
+      this.braking.speed = this.vx - this.wind
+      this.braking.time = 0
+      return
+    }
+    const brake = this.braking
+    if (!brake || (brake.time === 0 && Math.abs(speed) > 1e-6)) {
+      this.vx = approach(this.vx, this.wind, dt * flightSpeed / horizontalCoast)
+      return
+    }
+    brake.time += dt
+    const reverse = brake.time < 0.5
+    const phase = reverse ? brake.time / 0.5 : (brake.time - 0.5) / 0.4
+    const pulse = Math.sin(Math.PI * Math.min(1, phase))
+    this.vx = this.wind + brake.speed * (reverse ? -0.18 : 0.08) * pulse
+    if (brake.time >= 0.9) {
+      this.vx = this.wind
+      this.braking = null
+    }
   }
   fly(dt, dx, dy) {
     if (dx === -this.dir && !this.turn) {
@@ -723,13 +898,29 @@ export class Arena {
         this.reverse = 0
       }
     } else this.reverse = 0
-    this.vx = approach(this.vx, dx * 10 + this.wind, dt * 14)
-    this.vy = approach(this.vy, dy * 7.4, dt * 16)
-    this.horizontal(dt, rotorRadius, this.y - 2, this.y + 2.8)
+    // Released controls settle toward wind drift and level hover.
+    const verticalRate = verticalSpeed / (dy ? verticalRamp : verticalCoast)
+    this.horizontalFlight(dt, dx)
+    // Blend the remaining ground-launch descent into the rise to hover.
+    // Match the incoming velocity and arrive at hover with zero velocity.
+    if (dy) this.hoverRecovery = null
+    if (this.hoverRecovery) {
+      const { start, speed, target } = this.hoverRecovery
+      const duration = hoverRecoverySeconds
+      const t = Math.min(1, this.age / duration)
+      const height = start + (target - start) * ease(t) + speed * duration * t * (1 - t) ** 2
+      this.vy = (height - this.y) / dt
+    } else this.vy = approach(this.vy, dy * verticalSpeed, dt * verticalRate)
+    // During recovery the floor can still be inside the hover buffer.
+    // Keep it as support instead of treating its side as a wall.
+    if (this.horizontal(dt, rotorRadius, Math.max(this.ground, this.y - 2), this.y + 2.8))
+      this.braking = null
     const floor = this.ground,
-      ceiling = ceilingAt(this.x, this.y, rotorRadius)
+      ceiling = this.physics.ceilingAt(this.x, this.y, rotorRadius)
     const y = this.y + this.vy * dt
-    this.y = clamp(y, floor + 2, ceiling - 2.8)
+    // A low rotor catch restores the normal hover buffer gradually.
+    const minimum = Math.min(floor + 2, this.y + dt * 4)
+    this.y = clamp(y, minimum, ceiling - 2.8)
     if (y > this.y && !this.overheadContact) {
       const deck = solids.find((p) => p.bottom === ceiling && overlaps(this.x, rotorRadius, p))
       this.onImpact?.({
@@ -737,14 +928,21 @@ export class Arena {
         y: ceiling,
         nx: 0,
         ny: -1,
-        strength: Math.min(1, this.vy / 7.4),
+        strength: Math.min(1, this.vy / verticalSpeed),
       })
       this.overheadContact = true
     }
     if (this.y < ceiling - 2.81) this.overheadContact = false
-    if (this.y !== y) this.vy = 0
+    if (this.y !== y || (this.hoverRecovery && this.age >= hoverRecoverySeconds)) {
+      this.hoverRecovery = null
+      this.vy = 0
+    }
+    const brakePitch = !dx && this.braking && !this.braking.time
+      ? 0.12 * (this.braking.speed / flightSpeed)
+      : 0
     const pitch = clamp(
-      -this.vx * Math.cos(this.heading) * 0.013 - Math.max(0, this.vy) * 0.012,
+      (brakePitch - (this.vx / flightSpeed) * 0.13) * Math.cos(this.heading) -
+        Math.max(0, this.vy / verticalSpeed) * 0.089,
       -0.18,
       0.17,
     )

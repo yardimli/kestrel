@@ -87,9 +87,18 @@ export class GroundGait {
     this.duration = (this.distance / speed) * (this.state === 'moving' ? 1 : 2 / response)
   }
 
-  advance(dt, target, response) {
+  advance(dt, target, response, slide = 0, friction = 1) {
     if (this.state === 'idle' && !target) return 0
-    if (this.state === 'idle' || this.progress === 1) this.begin(target, response)
+    if (this.state === 'idle' || this.progress === 1) {
+      // Grip affects push-off. The extra sliding distance already lengthens
+      // the braking step, so avoid applying the same penalty twice.
+      this.begin(target, this.state === 'idle' ? response * Math.sqrt(friction) : response)
+      // Extend deceleration at the same entry speed. Only the final
+      // braking step slides, leaving the preceding footfall planted.
+      this.slide = this.state === 'braking' ? slide : 0
+      this.duration *= 1 + this.slide / this.distance
+    }
+    const scale = 1 + this.slide / this.distance
     const previous = this.travel || 0
     const u = (this.progress = Math.min(1, this.progress + dt / this.duration))
     const starting = this.state === 'starting',
@@ -114,6 +123,6 @@ export class GroundGait {
       this.ahead = this.nextReach
       if (stopping) Object.assign(this, new GroundGait())
     }
-    return travel - previous
+    return (travel - previous) * scale
   }
 }

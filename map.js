@@ -3,8 +3,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 // Coordinates are in the player's XY plane. The visible deck and the
 // collision face are built from the same rectangle, including its underside.
-export const width = 132,
-  roof = 32
+export const width = 240,
+  roof = 56
 export const solids = [
   { left: -width, right: width, top: 0, bottom: -3 },
   { left: -width, right: width, top: roof + 3, bottom: roof },
@@ -12,7 +12,10 @@ export const solids = [
     [
       [28, 60, 6.5, 0],
       [60, 96, 15, 13.6],
-      [96, width, 23, 21.6],
+      [96, 132, 23, 21.6],
+      [132, 168, 31, 29.6],
+      [168, 204, 39, 37.6],
+      [204, width, 47, 45.6],
     ].map(([a, b, top, bottom]) => ({
       left: s > 0 ? a : -b,
       right: s > 0 ? b : -a,
@@ -191,26 +194,27 @@ export function drawHangar(scene) {
  gl_FragColor=vec4(.48,.83,1.,.19*spread*vUv.y*vUv.y);
  }`,
   })
-  for (let bay = -7; bay <= 7; bay++) {
+  const endBay = Math.ceil(width / 18 - 0.5)
+  for (let bay = -endBay; bay <= endBay; bay++) {
     const x = bay * 18
-    for (const y of [0, 16]) {
+    for (let y = 0; y < roof; y += 16) {
       box(wall, x, y + 8, -10, 18, 16, 0.45)
       // Deep sliding blast doors with inset service panels and overhead windows.
-      box(black, x, y + 5.3, -9.55, 14, 10.6, 0.55)
+      box(black, x, y + 5.3, -9.525, 14, 10.6, 0.5)
       for (const s of [-1, 1]) {
         const a = x + s * 3.12
-        box(wall, a, y + 4.95, -9.12, 6.15, 9.9, 0.35)
-        box(blue, a, y + 1.3, -8.8, 6.08, 2.6, 0.3)
+        box(wall, a, y + 4.95, -9.11, 6.15, 9.9, 0.33)
+        box(blue, a, y + 1.3, -8.7975, 6.08, 2.6, 0.295)
         box(dark, a, y + 2.61, -8.62, 6.1, 0.13, 0.18)
         box(orange, a, y + 2.81, -8.61, 6.1, 0.15, 0.16)
         box(grille, a + s * 1.8, y + 1.025, -8.62, 1.4, 1.14, 0.08)
-        box(metal, x + s * 6.54, y + 5, -8.9, 0.58, 10, 0.95)
-        box(orange, x + s * 6.54, y + 2, -8.34, 0.58, 4, 0.22)
+        box(metal, x + s * 6.54, y + 5, -8.85, 0.58, 10, 0.85)
+        box(orange, x + s * 6.54, y + 2, -8.3275, 0.58, 4, 0.195)
         box(ice, x + s * 6.54, y + 7.9, -8.35, 0.09, 2.8, 0.19)
         // The right post is also the next bay's left post. Draw it once.
-        if (s > 0 || bay === -7) {
-          box(dark, x + s * 9, y + 8, -8.8, 0.9, 16, 2.8)
-          box(metal, x + s * 9, y + 8, -7.3, 0.51, 16, 0.32)
+        if (s > 0 || bay === -endBay) {
+          box(dark, x + s * 9, y + 8, -8.5875, 0.9, 16, 2.375)
+          box(metal, x + s * 9, y + 8, -7.27, 0.51, 16, 0.26)
         }
         for (let k = 0; k < 3; k++)
           box(blue, x + s * (7.28 + k * 0.36), y + 8, -8.65, 0.22, 16, 0.29)
@@ -232,38 +236,49 @@ export function drawHangar(scene) {
         box(blue, x + k * 1.73, y + 13.72, -9.25, 1.65, 0.08, 0.15)
       }
       box(black, x, y + 11.05, -7.78, 18, 0.52, 3.4)
-      box(orange, x, y + 11.16, -6.03, 18, 0.28, 0.15)
-      for (let j = -8; j <= 8; j += 2) box(metal, x + j, y + 11.84, -6.2, 0.065, 1.17, 0.085)
+      box(orange, x, y + 11.16, -6.0175, 18, 0.28, 0.125)
+      for (let j = -8; j <= 8; j += 2) box(metal, x + j, y + 11.84, -6.2, 0.065, 1.17, 0.12)
       for (let h of [11.8, 12.4]) box(metal, x, y + h, -6.2, 18, 0.06, 0.08)
-      sign(String(7 + bay + (y ? 15 : 0)).padStart(2, '0'), x, y + 6.05, -8.83, 6.8, 4.8, '#abbec5')
-      box(dark, x, y + 15.75, -7.4, 18, 0.44, 4.8)
+      sign(String(endBay + bay + (y / 16) * (2 * endBay + 1)).padStart(2, '0'), x, y + 6.05, -8.83, 6.8, 4.8, '#abbec5')
+      box(dark, x, y + 15.75, -7.375, 18, 0.44, 4.75)
       for (const a of [-5, 5]) box(ice, x + a, y + 15.5, -5.25, 5.6, 0.11, 0.2)
     }
     flush()
   }
   for (const s of [-1, 1]) {
-    box(wall, s * (width + 0.6), 16, 0, 1.2, 32, 18)
-    for (let y = 1; y < 32; y += 3) box(orange, s * width, y, 0, 0.04, 0.25, 16)
+    box(wall, s * (width + 0.6), roof / 2, 0, 1.2, roof + 0.2, 18)
+    for (let y = 1; y < roof; y += 3) box(orange, s * width, y, 0, 0.04, 0.25, 16)
   }
   for (const p of solids) {
     const w = p.right - p.left,
       x = (p.left + p.right) / 2,
       y = p.top
     const z = 3.6
-    box(blue, x, (y + p.bottom) / 2 - 0.065, -3, w, y - p.bottom - 0.13, 13)
-    box(dark, x, y - 0.065, -6.55, w, 0.12, 5.9)
+    // Tile the cross-section from back to front. Even a small overlap puts
+    // two end caps in the same plane when looking along a ledge.
+    const base = p.bottom
+    const underside = y - 0.12
+    box(blue, x, (underside + base) / 2, -3, w, underside - base, 13)
+    box(dark, x, y - 0.06, -6.5, w, 0.12, 6)
     if (y > roof) continue
-    box(dark, x, y - 0.48, z, w, 0.95, 0.32)
-    box(metal, x, y - 0.12, z + 0.13, w, 0.23, 0.19)
-    box(black, x, y - 0.77, z + 0.18, w, 0.22, 0.08)
-    box(orange, x, y - 0.26, z + 0.19, w, 0.08, 0.06)
+    // Deck ends at Z 3.50. The beam spans 3.50–3.76 and the trim starts there.
+    box(dark, x, y - 0.48, z + 0.03, w, 0.96, 0.26)
+    box(metal, x, y - 0.115, z + 0.195, w, 0.23, 0.07)
+    box(black, x, y - 0.77, z + 0.19, w, 0.22, 0.06)
+    box(orange, x, y - 0.27, z + 0.19, w, 0.08, 0.06)
     for (let a = p.left; a < p.right - 0.01; a += 2) {
       const b = Math.min(2, p.right - a)
-      box(deck, a + b / 2, y - 0.06, 0, b, 0.12, 7.15)
-      box(dark, a + b / 2, y - 0.41, z + 0.2, b - 0.06, 0.12, 0.05)
-      for (let side of [-1, 1])
-        box(white, a + b / 2, y + 0.006, side * 2.36, b * 0.74, 0.012, 0.075)
-      if ((a - p.left) % 6 === 0) box(ice, a + b / 2, y - 0.54, z + 0.24, b * 0.53, 0.08, 0.06)
+      box(deck, a + b / 2, y - 0.06, 0, b, 0.12, 7)
+      // Reserve a clear bay on either side of the height label.
+      const label = y > 0 && Math.abs(a + b / 2 - x) < 2
+      if (!label) box(dark, a + b / 2, y - 0.41, z + 0.2, b - 0.06, 0.12, 0.05)
+      // Leave the end tiles clear for the orange cross-stripes.
+      const covered = y === 0 && solids.some((s) => s.bottom === 0 && a >= s.left && a < s.right)
+      if (!covered && a > p.left && a + b < p.right)
+        for (const side of [-1, 1])
+          box(white, a + b / 2, y + 0.006, side * 2.36, b * 0.74, 0.012, 0.075)
+      if (!label && a > p.left && a + b < p.right && (a - p.left) % 6 === 0)
+        box(ice, a + b / 2, y - 0.54, z + 0.24, b * 0.53, 0.08, 0.06)
     }
     for (const side of [-1, 1]) {
       const edge = x + side * (w / 2 - 1.04)
@@ -273,17 +288,20 @@ export function drawHangar(scene) {
       if (p.bottom === 0 && y > 0) {
         const face = x + (side * w) / 2
         for (let i = -8; i <= 3; i += 2) {
-          box(dark, face, y / 2, i, 0.045, y, 1.93)
+          box(dark, face + side * 0.0125, y / 2, i, 0.025, y, 1.93)
           box(blue, face + side * 0.04, y / 2, i, 0.07, y - 0.48, 1.74)
           box(orange, face + side * 0.09, y - 0.37, i, 0.025, 0.33, 1.78)
           box(metal, face + side * 0.09, 0.45, i, 0.03, 0.66, 1.8)
           box(ice, face + side * 0.1, y - 1.04, i, 0.03, 0.09, 1.25)
         }
-        box(dark, edge, y / 2 - 0.4, z, 1.6, y - 0.8, 0.45)
+        box(dark, edge, y / 2 - 0.48, z + 0.07, 1.6, y - 0.96, 0.34)
         box(orange, edge, y / 2 - 0.5, z + 0.26, 0.32, y - 1.1, 0.13)
       }
     }
-    if (y > 0) sign('+' + y.toFixed(1), x, y - 0.54, z + 0.28, 2.2, 0.44)
+    if (y > 0) {
+      box(black, x, y - 0.58, z + 0.25, 2.6, 0.5, 0.06)
+      sign('+' + y.toFixed(1), x, y - 0.58, z + 0.29, 2.05, 0.39)
+    }
     flush()
   }
   // Painted landing strip on the main floor.

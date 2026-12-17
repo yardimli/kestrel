@@ -8,6 +8,7 @@
     <script type="importmap">
       {
         "imports": {
+          "@dimforge/rapier2d-compat": "./node_modules/@dimforge/rapier2d-compat/dist/rapier.mjs",
           "three": "./node_modules/three/build/three.module.js",
           "three/addons/": "./node_modules/three/examples/jsm/"
         }
@@ -38,15 +39,24 @@
       </div>
     </header>
     <div class="actions">
+      <select id="rig" aria-label="Walker rig" title="Walker rig">
+        <option value="new">Articulated</option>
+        <option value="old">Original</option>
+      </select>
       <button id="slow" aria-pressed="false"><span>Slow motion</span> <b>¼×</b></button>
       <button id="kneel" aria-pressed="false" aria-keyshortcuts="K">
         <kbd>K</kbd> <span id="kneelLabel">Kneel</span>
       </button>
+      <select id="physics" aria-label="Physics engine" title="Physics engine" disabled>
+        <option value="rapier">Rapier 2D</option>
+        <option value="classic">Classic</option>
+      </select>
+      <button id="colliders" aria-pressed="false" disabled>Colliders</button>
     </div>
     <div id="message" role="status"></div>
     <footer>
       <div class="keys">
-        <div><kbd>←</kbd><kbd>→</kbd><span id="move">Walk</span></div>
+        <div><kbd>←</kbd><kbd>→</kbd><span id="move">Run</span></div>
         <div id="extra"></div>
         <div><kbd>T</kbd>Transform</div>
         <div><kbd>D</kbd>Gear</div>
@@ -61,6 +71,14 @@
           >Gait response <output id="gaitOut">1.0×</output
           ><input id="gait" type="range" min=".6" max="2" step=".1" value="1"
         /></label>
+        <label title="Gravity in metres per second squared. Default 24.">
+          Gravity <output id="gravityOut">24 m/s²</output>
+          <input id="gravity" type="range" min="12" max="36" step="1" value="24" />
+        </label>
+        <label title="Surface grip and walker braking. Default 1.00.">
+          Friction <output id="frictionOut">1.00</output>
+          <input id="friction" type="range" min=".2" max="2" step=".05" value="1" />
+        </label>
       </div>
     </footer>
     <dialog id="over">

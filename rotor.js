@@ -1,3 +1,6 @@
+// The blades can start generating lift when telescoping begins.
+export const rotorExtensionStart = 0.761
+
 // Main rotor angular rates in radians per simulation second.
 export const rotorRates = Object.freeze({ descent: 14, hover: 20, ascent: 29 })
 const { descent, hover, ascent } = rotorRates

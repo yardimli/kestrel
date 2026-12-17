@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { rotorExtensionStart } from './rotor.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 // Model coordinates: +X points toward the nose, +Y is up and the two
@@ -391,7 +392,7 @@ const liftoff = 0.28,
 
 // Return progress counts down. Finish unfolding the legs before stowing the rotor.
 export const flightTiming = {
-  extensionStart: 0.761,
+  extensionStart: rotorExtensionStart,
   retractStart: 0.65,
   climbSeconds: 1.55,
   spinCatch: 0.135,
@@ -474,7 +475,8 @@ export function build(scene, paintBadge = badge, articulated = false) {
     core = group(root),
     cabin = group(core)
   core.userData.torso = true
-  const pelvis = group(root)
+  const hipPivot = articulated ? group(root) : root
+  const pelvis = group(hipPivot)
   panel(pelvis, joint, [
     [-0.4, 0, 0.18, 0.32],
     [0, 0, 0.32, 0.58],
@@ -486,19 +488,19 @@ export function build(scene, paintBadge = badge, articulated = false) {
     [0.48, 0, 0.14, 0.17],
   ])
   const spine = group(root)
-  const vertebrae = []
+  const vertebrae = [],
+    waistParts = []
   if (articulated) {
     // Overlapping cylindrical sections keep the waist closed as it flexes.
     for (let i = 0; i < 3; i++) {
       const section = group(vertebrae[i - 1] || root, 0, i ? 0.25 : 0.16)
-      cyl(section, joint, 0, 0.12, 0, 0.36, 0.31, 'y')
-      cyl(section, steel, 0, 0.13, 0, 0.395, 0.07, 'y')
+      waistParts.push(cyl(section, joint, 0, 0.12, 0, 0.36, 0.31, 'y'))
+      waistParts.push(cyl(section, steel, 0, 0.13, 0, 0.395, 0.07, 'y'))
       vertebrae.push(section)
     }
-  } else {
-    cyl(spine, joint, 0, 0, 0, 0.36, 0.8, 'y')
-    for (let i = 0; i < 3; i++) cyl(spine, steel, 0, i * 0.16 - 0.19, 0, 0.395, 0.07, 'y')
   }
+  cyl(spine, joint, 0, 0, 0, 0.36, 0.8, 'y')
+  for (let i = 0; i < 3; i++) cyl(spine, steel, 0, i * 0.16 - 0.19, 0, 0.395, 0.07, 'y')
   for (const side of [-1, 1]) {
     const wall = group(core, 0, 0, 0.524 * side)
     panel(wall, shell, [
@@ -702,7 +704,7 @@ export function build(scene, paintBadge = badge, articulated = false) {
       box(shin, orange, 0.312, 0.188, 0, 0.11, 0.13, 0.395)
     }
     disc(shin, s, 1.165, 0, 0.119, 0.145)
-    // The lab splits the sole at the ball of the foot. The flight rig
+    // The articulated rig splits the sole at the ball of the foot. The flight rig
     // retains its single-piece boot for folding into the tail.
     const toePivot = articulated ? group(foot, 0.21, -0.18, 0) : null
     if (articulated) {
@@ -750,6 +752,7 @@ export function build(scene, paintBadge = badge, articulated = false) {
       foot,
       toePivot,
       shoulder,
+      hand,
       upper,
       arm,
       suffix: s > 0 ? '_r' : '_l',
@@ -812,16 +815,6 @@ export function build(scene, paintBadge = badge, articulated = false) {
       x += (s > 0 ? -1.23 : 0.97) * knee
       const toeLift = 0.543 * Math.sin(toe) + 0.274 * Math.cos(toe) - 0.274
       let y = 0.28 + toeLift + stride * lift * mix(0.32, 0.86, run) + tuck * (s > 0 ? 0.58 : 0.23)
-      // Keep the trailing heel above the deck until it clears the lip.
-      // Adjust the ankle target before solving the knee, not the root.
-      if (motion.lip) {
-        const { gap, drop, side, yaw } = motion.lip
-        const forward = side * Math.cos(yaw)
-        const clearance = gap + forward * x + side * Math.sin(yaw) * thigh.position.z
-        const heel = forward > 0 ? 0.36 : 0.55
-        const support = 1 - ease((clearance - heel) / 0.48)
-        y = Math.max(y, ankleHeight + Math.min(drop, 1.2) * support)
-      }
       // Preserve the lead boot from the last stride. Drive its knee up,
       // fold the opposite heel back, then reach for the floor one foot first.
       const jump = motion.jump
@@ -913,6 +906,22 @@ export function build(scene, paintBadge = badge, articulated = false) {
   // Apply the full transformation pose. f turns the torso into the fuselage,
   // fold controls the arm movement, and landing blends hover into wheel contact.
   function pose(progress, gear, returning = false, climb = 0, hoverTime = 0, landing = 0) {
+    // Return the optional motion pivots to their bind pose before the
+    // mechanical rig takes over. Only the armor scales during conversion.
+    if (articulated) {
+      hipPivot.position.z = 0
+      hipPivot.quaternion.identity()
+      vertebrae[0].position.z = 0
+      for (const segment of vertebrae) segment.quaternion.identity()
+      for (const piece of waistParts) piece.visible = progress === 0
+      spine.visible = progress !== 0
+      head.quaternion.identity()
+      for (const j of joints) {
+        j.collar?.quaternion.identity()
+        for (const part of [j.thigh, j.shin, j.foot, j.toePivot, j.upper, j.arm])
+          part.quaternion.identity()
+      }
+    }
     const { t, height, crouch, launch, grounded } = jump(progress, returning, climb)
     const f = ease((t - liftoff) / 0.45),
       fold = ease((t - 0.39) / 0.23)
@@ -1082,18 +1091,29 @@ export function build(scene, paintBadge = badge, articulated = false) {
     spinTail(tailAngle)
   }
   pose(0, 0)
-  // Lab-only hierarchy. Reparent at rest so that all armor keeps its
-  // initial alignment. The gameplay rig continues to use the pose solver.
+  // Offset the extra pivots back to the original origin at rest. This
+  // lets the same model play clips and transform with the existing solver.
   if (articulated) {
     const chest = vertebrae[2]
-    chest.attach(core)
-    chest.attach(neck)
+    const torsoMount = group(chest, 0, -0.66, 0)
+    torsoMount.add(core, neck)
     for (const j of joints) {
-      pelvis.attach(j.thigh)
+      hipPivot.add(j.thigh)
       j.collar = group(chest, 0, 0.8, j.s * 0.43)
-      cyl(j.collar, joint, 0, 0, j.s * 0.23, 0.119, 0.49)
-      j.collar.attach(j.shoulder)
+      const link = cyl(j.collar, joint, 0, 0, j.s * 0.23, 0.119, 0.49)
+      waistParts.push(link)
+      group(j.collar, 0, -1.46, -j.s * 0.43).add(j.shoulder)
     }
   }
-  return { root, pose, spin, walker, captureWalker, joints, pelvis, vertebrae, head }
+  return {
+    root,
+    pose,
+    spin,
+    walker,
+    captureWalker,
+    joints,
+    pelvis: articulated ? hipPivot : pelvis,
+    vertebrae,
+    head,
+  }
 }
