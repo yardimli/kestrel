@@ -4,6 +4,29 @@ An interactive Three.js transformation lab for a walker that converts into a hel
 
 ![Kestrel 07 standing on the pad in walker mode](docs/walker.png)
 
+## Hangar gameplay test
+
+[Enter Hangar 01](http://localhost/kestrel/hangar.html) for side-scrolling movement and flight. The [transformation lab](http://localhost/kestrel/) stays available at the original URL.
+
+| Input | Action |
+| --- | --- |
+| Left / right | Walk or fly. Hold the opposite direction to reverse briefly and turn. |
+| Shift + left / right | Run |
+| Space | Jump once. Carry your walking or running speed, or press a direction with Space to jump from standing. Airborne arrows turn the walker while preserving horizontal momentum. Approaching a ledge within reach triggers a pull-up. |
+| T | Transform when there is clearance. In flight, check the height before dropping. |
+| Up / down | Climb or descend in flight |
+| D | Deploy or retract landing gear while airborne |
+| L | Land with gear down, or take off before transforming |
+| Mouse drag / wheel | Orbit around the character or zoom in and out |
+| Double-click the scene | Reset the camera angle and zoom |
+| K or Kneel / Stand | Kneel while stationary. Moving, jumping or transforming first returns the walker to standing. |
+| Slow motion | Toggle quarter-speed simulation |
+| R | Restart the trial at full integrity |
+
+The wind slider sets horizontal drift in meters per second. Lower gait response gives the walker more time to build speed and brake. Drops up to 10.8 m are safe. Longer drops take integrity from the walker, with a fatal threshold of 16.2 m. The display warns when the current drop would cause damage.
+
+The geometry, steel textures, light shader and collision rectangles live in `map.js`. The fixed-step movement and damage simulation lives in `arena.js`. The keyboard bindings, camera, HUD and character rendering live in `hangar.js`. Run `npm run test:hangar` with Apache running to play through a climb, a damaging fall, landing, takeoff and restart in Chrome.
+
 ## Run locally with Apache
 
 1. Place the checkout in the `kestrel` directory under the Apache document root, or map `/kestrel/` to the checkout.

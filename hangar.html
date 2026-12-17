@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Kestrel 07 · Hangar trials</title>
+    <link rel="stylesheet" href="./hangar.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./node_modules/three/build/three.module.js",
+          "three/addons/": "./node_modules/three/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <canvas
+      title="Drag to orbit · Scroll to zoom · Double-click to reset view"
+      id="arena"
+      aria-label="Side-scrolling hangar"
+    ></canvas>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 46 36" width="44">
+          <path fill="#ff6326" d="M0 3h46L34 12H8zm10 12h23l-9 8h-8zm8 11h10l-6 8z" /></svg
+        >KESTREL <b>07</b>
+      </div>
+      <div class="sector">HANGAR <strong>01</strong><small>FLIGHT TEST</small></div>
+      <div id="telemetry"><i></i><strong id="mode">Walker</strong><span id="alt"></span></div>
+      <div class="health">
+        Structural integrity <strong id="hp">100%</strong>
+        <div class="bar"><div id="fill"></div></div>
+      </div>
+    </header>
+    <div class="actions">
+      <button id="slow" aria-pressed="false"><span>Slow motion</span> <b>¼×</b></button>
+      <button id="kneel" aria-pressed="false" aria-keyshortcuts="K">
+        <kbd>K</kbd> <span id="kneelLabel">Kneel</span>
+      </button>
+    </div>
+    <div id="message" role="status"></div>
+    <footer>
+      <div class="keys">
+        <div><kbd>←</kbd><kbd>→</kbd><span id="move">Walk</span></div>
+        <div id="extra"></div>
+        <div><kbd>T</kbd>Transform</div>
+        <div><kbd>D</kbd>Gear</div>
+        <div><kbd>L</kbd><span id="land">Land / Lift</span></div>
+      </div>
+      <div class="settings">
+        <label
+          >Wind <output id="windOut">Calm</output
+          ><input id="wind" type="range" min="-6" max="6" step=".5" value="0"
+        /></label>
+        <label
+          >Gait response <output id="gaitOut">1.0×</output
+          ><input id="gait" type="range" min=".6" max="2" step=".1" value="1"
+        /></label>
+      </div>
+    </footer>
+    <dialog id="over">
+      <small>Structural integrity / 0%</small>
+      <h1>Hull failure</h1>
+      <p>Game over · Safe drop up to 10.8 m</p>
+      <button id="again">Restart trial &nbsp; [R]</button>
+    </dialog>
+    <script type="module" src="./hangar.js"></script>
+  </body>
+</html>

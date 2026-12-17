@@ -5,8 +5,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build --base ./",
-    "test": "node --test model.test.js",
-    "test:apache": "node apache.test.js"
+    "test": "node --test model.test.js arena.test.js",
+    "test:apache": "node apache.test.js",
+    "test:hangar": "node hangar.apache.test.js"
   },
   "keywords": [],
   "author": "",

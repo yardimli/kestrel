@@ -736,19 +736,43 @@ export function build(scene, paintBadge = badge) {
       // Each boot has a grounded stroke and a shorter recovery arc.
       const cycle = (phase + (s > 0 ? 0 : 0.5)) % 1
       const contact = mix(0.58, 0.37, run)
-      const swing = clamp((cycle - contact) / (1 - contact))
+      const swing = motion.feet
+        ? s === motion.side
+          ? 0
+          : motion.progress
+        : clamp((cycle - contact) / (1 - contact))
       const lift = Math.sin(pi * swing) ** 2
       const reach = mix(0.69, 0.99, run) * stride
       let x = reach * (cycle < contact ? 1 - (2 * cycle) / contact : -Math.cos(pi * swing))
       // On the first step, push back from neutral with the supporting
       // boot. On the last step, meet the planted boot without overshooting.
-      if (motion.state === 'starting') {
+      if (motion.feet) x = motion.feet[s]
+      else if (motion.state === 'starting') {
         x = s > 0 ? Math.min(0, x) : Math.max(0, x)
       } else if (motion.state === 'braking' && motion.elapsed >= motion.approach) {
         const lead = motion.contact === 0.5 ? -1 : 1
         x = s === lead ? Math.max(0, x) : Math.min(0, x)
       }
-      const y = 0.28 + stride * lift * mix(0.32, 0.86, run)
+      // Swing the legs back under the grip and tuck the leading knee.
+      const tuck = motion.tuck || 0
+      x += tuck * (s > 0 ? 0.24 : -0.57)
+      // Step one boot forward and roll the trailing boot onto its toe.
+      // Keep the ankle high enough for the toe to stay on the floor.
+      const knee = motion.kneel || 0
+      const toe = s > 0 ? knee * 1.04 : 0
+      x += (s > 0 ? -1.23 : 0.97) * knee
+      const toeLift = 0.543 * Math.sin(toe) + 0.274 * Math.cos(toe) - 0.274
+      let y = 0.28 + toeLift + stride * lift * mix(0.32, 0.86, run) + tuck * (s > 0 ? 0.58 : 0.23)
+      // Keep the trailing heel above the deck until it clears the lip.
+      // Adjust the ankle target before solving the knee, not the root.
+      if (motion.lip) {
+        const { gap, drop, side, yaw } = motion.lip
+        const forward = side * Math.cos(yaw)
+        const clearance = gap + forward * x + side * Math.sin(yaw) * thigh.position.z
+        const heel = forward > 0 ? 0.36 : 0.55
+        const support = 1 - ease((clearance - heel) / 0.48)
+        y = Math.max(y, ankleHeight + Math.min(drop, 1.2) * support)
+      }
       const drop = root.position.y - y
       // Two-link inverse kinematics keeps both leg segments rigid.
       const bend = Math.acos(
@@ -757,7 +781,8 @@ export function build(scene, paintBadge = badge) {
       thigh.rotation.z =
         Math.atan2(-drop, x) + Math.atan2(1.17 * Math.sin(bend), 1.19 + 1.17 * Math.cos(bend))
       shin.rotation.z = -bend
-      foot.rotation.z = bend - thigh.rotation.z - lift * stride * (0.3 + 0.62 * run) * (1 - swing)
+      foot.rotation.z =
+        bend - thigh.rotation.z - toe - lift * stride * (0.3 + 0.62 * run) * (1 - swing)
       const armSwing = -Math.cos(2 * pi * cycle) * stride
       shoulder.position.x += lean * 1.4 + armSwing * 0.103
       shoulder.position.y += breath
@@ -765,6 +790,22 @@ export function build(scene, paintBadge = badge) {
       upper.rotation.z += armSwing * mix(0.53, 0.91, run) - stride * (0.13 + 0.28 * run) + breath
       arm.rotation.z += stride * (0.13 + 0.65 * run) + Math.max(0, armSwing) * 0.14
       cap.rotation.z += armSwing * 0.22
+      upper.rotation.z += knee * (s > 0 ? -0.11 : 0.45)
+      arm.rotation.z += knee * (s > 0 ? 0.68 : 0.36)
+      // During a ledge pull, solve the shoulder and elbow toward the
+      // deck lip. Blend back into the normal arm pose as the feet clear it.
+      if (motion.reach) {
+        const dx = motion.handX - shoulder.position.x
+        const dy = motion.handY - root.position.y - shoulder.position.y
+        const elbowBend = Math.acos(
+          T.MathUtils.clamp((dx * dx + dy * dy - 0.99 ** 2 - 1.22 ** 2) / (2 * 0.99 * 1.22), -1, 1),
+        )
+        const target =
+          Math.atan2(dy, dx) -
+          Math.atan2(1.22 * Math.sin(elbowBend), 0.99 + 1.22 * Math.cos(elbowBend))
+        upper.rotation.z = mix(upper.rotation.z, target, motion.reach)
+        arm.rotation.z = mix(arm.rotation.z, elbowBend, motion.reach)
+      }
     })
 
     // Solve the knee bend from the distance to the floor. Once airborne,
@@ -877,7 +918,7 @@ export function build(scene, paintBadge = badge) {
     const { dip = 0, shift = 0, pitch = 0 } = motion
     pose(0, 0)
     const breath = Math.sin(time * 2.35) * 0.028 * (1 - stride)
-    const lean = stride * mix(0.076, 0.245, run) + pitch
+    const lean = stride * mix(0.076, 0.245, run) + pitch + 0.14 * (motion.kneel || 0)
     const bounce = Math.cos(4 * pi * (phase - mix(0.29, 0.185, run)))
     root.position.y = mix(
       root.position.y,
@@ -886,7 +927,12 @@ export function build(scene, paintBadge = badge) {
     )
     // Lower the pelvis before solving the knees. Shift the upper body
     // toward the supporting leg without moving either boot sideways.
-    root.position.y -= dip
+    root.position.y -= dip + 1.06 * (motion.kneel || 0)
+    // Stay within the rigid leg's reach even on a long running step.
+    if (motion.feet) {
+      const support = motion.feet[motion.side]
+      root.position.y = Math.min(root.position.y, ankleHeight + Math.sqrt(2.36 ** 2 - support ** 2))
+    }
     core.position.z += shift
     spine.position.z += shift * 0.5
     core.position.x += lean * 1.15

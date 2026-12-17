@@ -1,0 +1,312 @@
+@import './node_modules/@fontsource/barlow-condensed/latin-700-italic.css';
+@import './node_modules/@fontsource/space-grotesk/latin-700.css';
+@import './node_modules/@fontsource/ibm-plex-mono/latin-500.css';
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #10212e;
+  color: #f1f6fa;
+  overflow: hidden;
+  font:
+    700 14px 'Space Grotesk',
+    sans-serif;
+}
+canvas:active {
+  cursor: grabbing;
+}
+canvas {
+  cursor: grab;
+  display: block;
+  width: 100vw;
+  height: 100dvh;
+}
+header,
+footer,
+.brand,
+.keys,
+.keys > div,
+.settings,
+#telemetry {
+  display: flex;
+  align-items: center;
+}
+header,
+footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  gap: 2vw;
+  padding: 0 3vw;
+}
+header {
+  top: 0;
+  height: 92px;
+  background: linear-gradient(#081521f7, #091a29c7 66%, transparent);
+  padding-bottom: 14px;
+  pointer-events: none;
+}
+.brand {
+  gap: 6px;
+  font: italic 700 30px 'Barlow Condensed';
+}
+b {
+  color: #ff682b;
+}
+.sector {
+  border-left: 1px solid #5b7486;
+  padding-left: 2vw;
+  line-height: 1.1;
+  letter-spacing: 1px;
+}
+small,
+.health,
+.settings,
+#alt {
+  font:
+    500 11px 'IBM Plex Mono',
+    monospace;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+small {
+  display: block;
+  color: #94b3c6;
+  font-size: 10px;
+  margin-top: 3px;
+}
+#telemetry {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  gap: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+#alt {
+  color: #bccfda;
+  min-width: 60px;
+}
+i {
+  background: #67e2ea;
+  box-shadow: 0 0 9px #19dceb;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+}
+.health {
+  margin-left: auto;
+  width: clamp(196px, 19vw, 310px);
+}
+.health strong,
+output {
+  float: right;
+  color: #7be8ec;
+}
+.bar {
+  margin-top: 7px;
+  background: #435363;
+  mask: repeating-linear-gradient(90deg, black 0 9%, transparent 9% 10%);
+}
+#fill {
+  height: 8px;
+  background: #63dce2;
+}
+footer {
+  bottom: 0;
+  justify-content: space-between;
+  background: #0a1824f5;
+  border-top: 1px solid #819dab61;
+  min-height: 86px;
+  padding-block: 14px;
+  gap: 14px;
+}
+.keys,
+.settings {
+  gap: clamp(10px, 1.5vw, 28px);
+}
+.keys > div {
+  gap: 6px;
+  white-space: nowrap;
+  font-size: clamp(12px, 1vw, 16px);
+}
+kbd {
+  padding: 4px 7px;
+  font: 500 13px 'IBM Plex Mono';
+  min-width: 27px;
+  text-align: center;
+  color: white;
+  border: 1px solid #536b7a;
+  border-bottom-width: 3px;
+  border-radius: 5px;
+  background: #213747;
+}
+kbd + kbd {
+  margin-left: -3px;
+}
+label {
+  width: clamp(145px, 14vw, 235px);
+  color: #acbecb;
+}
+input {
+  display: block;
+  margin: 7px 0 0;
+  width: 100%;
+  accent-color: #ff6528;
+  height: 14px;
+  cursor: pointer;
+}
+output {
+  letter-spacing: 0;
+}
+#message {
+  position: absolute;
+  bottom: 19%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  background: #071521e8;
+  border-left: 3px solid #ff6624;
+  white-space: nowrap;
+}
+#message:empty {
+  display: none;
+}
+dialog {
+  color: white;
+  background: #102331;
+  text-align: center;
+  border: 1px solid #59717e;
+  padding: 38px 60px;
+}
+dialog::backdrop {
+  background: #040d17a8;
+}
+h1 {
+  font: italic 700 58px 'Barlow Condensed';
+  text-transform: uppercase;
+  margin: 5px;
+}
+button {
+  border: 0;
+  color: white;
+  background: #ed5014;
+  font: inherit;
+  padding: 13px 24px;
+  cursor: pointer;
+}
+@media (max-width: 1080px) {
+  footer {
+    flex-direction: column;
+    padding: 10px;
+    gap: 9px;
+  }
+  .settings {
+    gap: 4vw;
+  }
+  label {
+    width: 30vw;
+  }
+  input {
+    margin-top: 3px;
+  }
+  .sector {
+    display: none;
+  }
+}
+@media (max-width: 690px) {
+  header {
+    height: 64px;
+  }
+  .brand {
+    font-size: 19px;
+  }
+  .brand svg {
+    width: 24px;
+  }
+  .keys {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 5px 10px;
+  }
+  #telemetry {
+    top: 60px;
+    background: #112535c9;
+    padding: 4px 10px;
+  }
+  .health {
+    width: 165px;
+    font-size: 9px;
+  }
+  .settings {
+    font-size: 9px;
+  }
+  label {
+    width: 42vw;
+  }
+  #message {
+    bottom: 25%;
+    font-size: 11px;
+  }
+}
+
+/* Leave the contact area visible during a damaging fall. */
+#message.above {
+  top: max(92px, 15%);
+  bottom: auto;
+}
+
+.actions {
+  position: absolute;
+  left: 3vw;
+  top: 80px;
+  display: flex;
+  gap: 8px;
+}
+.actions button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  padding: 0 12px;
+  height: 37px;
+  background: #0a1928ed;
+  border: 1px solid #668295;
+  border-radius: 6px;
+}
+.actions kbd {
+  padding: 1px 4px;
+  min-width: 19px;
+  font-size: 11px;
+}
+.actions button:hover:not(:disabled) {
+  border-color: white;
+}
+.actions button[aria-pressed='true'] {
+  background: #ba4210;
+  border-color: #ff975e;
+}
+.actions button[aria-pressed='true'] b {
+  color: white;
+}
+.actions button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+@media (max-width: 690px) {
+  .actions {
+    top: 54px;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .actions button {
+    font-size: 11px;
+    height: 30px;
+    padding: 0 6px;
+  }
+  #slow span {
+    display: none;
+  }
+}

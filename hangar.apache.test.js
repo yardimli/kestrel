@@ -1,0 +1,85 @@
+import { chromium } from 'playwright-core'
+import assert from 'node:assert/strict'
+const browser = await chromium.launch({
+  channel: process.env.CHROME_CHANNEL || 'chrome',
+  args: ['--enable-unsafe-swiftshader'],
+})
+try {
+  const page = await browser.newPage({ viewport: { width: 1152, height: 720 } })
+  const errors = []
+  page.on('console', (message) => {
+    if (message.type() === 'error' && message.text().includes('Shader Error'))
+      errors.push(message.text())
+  })
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.goto('http://localhost/kestrel/hangar.html')
+  await page.waitForSelector('canvas[data-engine]')
+  const key = page.keyboard
+  const mode = async (m) => {
+    await page.locator('#mode').getByText(m, { exact: true }).waitFor()
+    console.log(m)
+    assert.deepEqual(errors, [])
+  }
+  const screenshot = async (name) => {
+    if (process.argv.includes('--screenshots'))
+      await page.screenshot({ path: process.env.TEMP + '/' + name + '.png' })
+  }
+  await mode('walker')
+  await page.click('#kneel')
+  await page.getByText('Stand', { exact: true }).waitFor()
+  await page.click('#slow')
+  assert.equal(await page.locator('#slow').getAttribute('aria-pressed'), 'true')
+  await page.click('#slow')
+  await key.press('k')
+  await page.getByText('Kneel', { exact: true }).waitFor()
+  await key.down('Shift')
+  await key.down('ArrowRight')
+  await page.getByText('Jump toward', { exact: false }).waitFor()
+  await page.waitForTimeout(350)
+  await key.up('ArrowRight')
+  await key.up('Shift')
+  await key.press('Space')
+  await mode('climb')
+  await page.waitForTimeout(165)
+  await screenshot('pull')
+  await mode('walker')
+  // The first deck is now inside the safe fall range.
+  await key.down('ArrowLeft')
+  await page.waitForFunction(() => parseFloat(document.querySelector('#alt').textContent) > 1)
+  await page.locator('#alt').getByText('0.0 m', { exact: true }).waitFor()
+  await key.up('ArrowLeft')
+  const hp = parseInt(await page.locator('#hp').textContent(), 10)
+  assert.equal(hp, 100)
+  await key.press('r')
+  await key.press('t')
+  await mode('flight')
+  await screenshot('hover')
+  await key.press('d')
+  await page.getByText('Gear down', { exact: false }).waitFor()
+  await key.press('l')
+  await mode('parked')
+  await key.press('t')
+  await key.press('d')
+  await mode('parked')
+  await key.press('l')
+  await mode('flight')
+  await key.down('ArrowUp')
+  await page.getByText('Impact damage', { exact: false }).waitFor()
+  await key.up('ArrowUp')
+  await key.press('t')
+  await page.getByText('Hard landing', { exact: false }).waitFor()
+  assert.ok(parseInt(await page.locator('#hp').textContent(), 10) < 100)
+  await key.press('r')
+  await key.press('t')
+  await mode('flight')
+  await key.down('ArrowUp')
+  await page.getByText('Fatal', { exact: false }).waitFor()
+  await key.up('ArrowUp')
+  await key.press('t')
+  await mode('broken')
+  await page.getByRole('button', { name: /Restart/ }).click()
+  await mode('walker')
+  assert.equal(await page.locator('#hp').textContent(), '100%')
+} finally {
+  await browser.close()
+}
