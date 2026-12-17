@@ -3,16 +3,16 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 // Coordinates are in the player's XY plane. The visible deck and the
 // collision face are built from the same rectangle, including its underside.
-export const width = 66,
+export const width = 132,
   roof = 32
 export const solids = [
   { left: -width, right: width, top: 0, bottom: -3 },
   { left: -width, right: width, top: roof + 3, bottom: roof },
   ...[-1, 1].flatMap((s) =>
     [
-      [14, 30, 6.5, 0],
-      [30, 48, 15, 13.6],
-      [48, 66, 23, 21.6],
+      [28, 60, 6.5, 0],
+      [60, 96, 15, 13.6],
+      [96, width, 23, 21.6],
     ].map(([a, b, top, bottom]) => ({
       left: s > 0 ? a : -b,
       right: s > 0 ? b : -a,
@@ -191,7 +191,7 @@ export function drawHangar(scene) {
  gl_FragColor=vec4(.48,.83,1.,.19*spread*vUv.y*vUv.y);
  }`,
   })
-  for (let bay = -4; bay <= 4; bay++) {
+  for (let bay = -7; bay <= 7; bay++) {
     const x = bay * 18
     for (const y of [0, 16]) {
       box(wall, x, y + 8, -10, 18, 16, 0.45)
@@ -208,7 +208,7 @@ export function drawHangar(scene) {
         box(orange, x + s * 6.54, y + 2, -8.34, 0.58, 4, 0.22)
         box(ice, x + s * 6.54, y + 7.9, -8.35, 0.09, 2.8, 0.19)
         // The right post is also the next bay's left post. Draw it once.
-        if (s > 0 || bay === -4) {
+        if (s > 0 || bay === -7) {
           box(dark, x + s * 9, y + 8, -8.8, 0.9, 16, 2.8)
           box(metal, x + s * 9, y + 8, -7.3, 0.51, 16, 0.32)
         }
@@ -235,7 +235,7 @@ export function drawHangar(scene) {
       box(orange, x, y + 11.16, -6.03, 18, 0.28, 0.15)
       for (let j = -8; j <= 8; j += 2) box(metal, x + j, y + 11.84, -6.2, 0.065, 1.17, 0.085)
       for (let h of [11.8, 12.4]) box(metal, x, y + h, -6.2, 18, 0.06, 0.08)
-      sign(String(7 + bay + (y ? 10 : 0)).padStart(2, '0'), x, y + 6.05, -8.83, 6.8, 4.8, '#abbec5')
+      sign(String(7 + bay + (y ? 15 : 0)).padStart(2, '0'), x, y + 6.05, -8.83, 6.8, 4.8, '#abbec5')
       box(dark, x, y + 15.75, -7.4, 18, 0.44, 4.8)
       for (const a of [-5, 5]) box(ice, x + a, y + 15.5, -5.25, 5.6, 0.11, 0.2)
     }

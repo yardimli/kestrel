@@ -12,7 +12,7 @@ An interactive Three.js transformation lab for a walker that converts into a hel
 | --- | --- |
 | Left / right | Walk or fly. Hold the opposite direction to reverse briefly and turn. |
 | Shift + left / right | Run |
-| Space | Jump once. Carry your walking or running speed, or press a direction with Space to jump from standing. Airborne arrows turn the walker while preserving horizontal momentum. Approaching a ledge within reach triggers a pull-up. |
+| Space | Tap to jump. Only a standing jump facing a nearby lip aligns and pulls up. Walking and running jumps carry the stride. Hold Space or press it again in midair for vertical thrust. Arrows turn the walker in the air without steering. |
 | T | Transform when there is clearance. In flight, check the height before dropping. |
 | Up / down | Climb or descend in flight |
 | D | Deploy or retract landing gear while airborne |
@@ -72,3 +72,7 @@ The main rotor targets 14 rad/s during descent, 20 rad/s in hover and 29 rad/s d
 | `npm run build` | Creates the optional static bundle |
 
 The browser test uses Playwright Core with an existing Chrome installation. Set `CHROME_CHANNEL=msedge` to use installed Microsoft Edge instead.
+
+### Hangar fuel and movement
+
+The 264 m hangar has a 56 m central runway. Walk or run before jumping to carry momentum into a boost. Release Space to coast. The shared tank supplies 15 seconds of vertical thrust or 45 seconds of helicopter flight. It refills in 60 seconds when idle. Flight and held jet thrust pause refueling. Empty jets cut out. An airborne helicopter with an empty tank returns to walker automatically, so watch the drop warning.

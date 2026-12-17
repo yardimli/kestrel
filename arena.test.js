@@ -37,6 +37,62 @@ test('touchdown keeps the airborne bend, compresses once and rises smoothly', ()
   assert.equal(dips.at(-1), 0)
 })
 
+test('a second jump reverses the current landing bend without a neutral frame', () => {
+  for (const speed of [0, 1, 2])
+    for (const delay of [0, 0.06, 0.13, 0.21, 0.35, 0.42]) {
+      const a = new Arena()
+      if (speed) tick(a, 0.8, 1, 0, speed === 2)
+      a.action('Space')
+      tick(a, 0.4)
+      while (!a.grounded && a.age < 3) tick(a, 1 / 120)
+      tick(a, delay)
+      const dip = a.landingDip
+      assert.ok(dip > 0)
+      a.action('Space')
+      assert.ok(Math.abs(a.jumpDip + a.landingDip - dip) < 1e-6)
+      let last = dip
+      for (let i = 0; i < 18; i++) {
+        tick(a, 1 / 120)
+        assert.ok(a.jumpDip >= last - 1e-6)
+        last = a.jumpDip
+      }
+      tick(a, 0.1)
+      assert.ok(a.jumping && a.vy > 0)
+    }
+})
+
+test('transition from a loaded pose keeps both boots on the ground', () => {
+  const rig = build(new Scene(), () => {})
+  const boots = rig.root.getObjectsByProperty('name', 'boot')
+  rig.walker(0, 0, 0, 0, { dip: 0.42, pitch: 0.1 })
+  const starts = boots.map((boot) => boot.parent.rotation.z)
+  const from = rig.captureWalker(0)
+  for (let i = 0; i <= 10; i++) {
+    rig.pose(0.17, 0)
+    from(i / 10, true)
+    boots.forEach((boot, j) => {
+      assert.ok(Math.abs(boot.getWorldPosition(new Vector3()).y - 0.28) < 1e-5)
+      if (i === 0) assert.ok(Math.abs(boot.parent.rotation.z - starts[j]) < 1e-6)
+      assert.ok(boot.parent.rotation.z <= starts[j] + 1e-6)
+    })
+  }
+})
+
+test('landing and returning retain current hover motion and fade it out', () => {
+  for (const key of ['KeyL', 'KeyT']) {
+    const a = fly()
+    a.down = true
+    a.gear = 1
+    const weight = a.hoverWeight
+    a.action(key)
+    assert.equal(a.hoverWeight, weight)
+    tick(a, 0.16)
+    assert.ok(a.hoverWeight > 0 && a.hoverWeight < weight)
+    tick(a, 0.18)
+    assert.equal(a.hoverWeight, 0)
+  }
+})
+
 test('jump only takes off once, and either wall can be climbed', () => {
   for (const dir of [1, -1]) {
     const a = new Arena()
@@ -47,8 +103,8 @@ test('jump only takes off once, and either wall can be climbed', () => {
     assert.equal(a.vy, speed)
     tick(a, 1.2)
     assert.ok(a.grounded)
-    tick(a, 3, dir, 0, true)
-    assert.ok(Math.abs(a.x) < 12.35 && Math.abs(a.x) >= 12.05 - 1e-6)
+    tick(a, 5, dir, 0, true)
+    assert.ok(Math.abs(a.x) < 26.35 && Math.abs(a.x) >= 26.05 - 1e-6)
     a.action('KeyT')
     assert.equal(a.mode, 'walker')
     a.action('Space')
@@ -74,8 +130,8 @@ test('wind drifts, reverse pitches tail down and a held reverse turns', () => {
 })
 test('flight envelope clears walls, roof, ledges and floor', () => {
   const a = fly()
-  tick(a, 3, 1)
-  assert.ok(a.x < 10)
+  tick(a, 4, 1)
+  assert.ok(a.x < 24)
   tick(a, 6, 0, 1)
   assert.ok(a.y <= roof - 2.8)
   assert.equal(a.rpm, 20)
@@ -92,8 +148,8 @@ test('flight envelope clears walls, roof, ledges and floor', () => {
 test('deck underside stops both rotor and walker', () => {
   const a = fly()
   tick(a, 0.8, 0, 1)
-  tick(a, 3.6, 1)
-  assert.ok(a.x > 30)
+  tick(a, 7, 1)
+  assert.ok(a.x > 60)
   tick(a, 2, 0, 1)
   assert.ok(a.y <= 10.8)
   a.action('KeyT')
@@ -222,9 +278,9 @@ test('held reversals exchange pivot feet and continue the stride without standin
 test('ground ends at the drawn lip and side clearance never teleports a falling walker', () => {
   for (const dir of [1, -1])
     for (const [edge, top] of [
-      [14, 6.5],
-      [30, 15],
-      [48, 23],
+      [28, 6.5],
+      [60, 15],
+      [96, 23],
     ]) {
       const a = new Arena()
       a.x = dir * (edge + 1.95)
@@ -248,9 +304,9 @@ test('ground ends at the drawn lip and side clearance never teleports a falling 
 test('all three ledges are targeted during compression and caught while rising', () => {
   for (const dir of [1, -1])
     for (const [edge, base, top] of [
-      [14, 0, 6.5],
-      [30, 6.5, 15],
-      [48, 15, 23],
+      [28, 0, 6.5],
+      [60, 6.5, 15],
+      [96, 15, 23],
     ]) {
       const a = new Arena()
       a.dir = dir
@@ -274,9 +330,9 @@ test('flight sparks fire once per impact, at the wall or ceiling beyond the buff
     const a = fly(),
       hits = []
     a.onImpact = (hit) => hits.push(hit)
-    tick(a, 3, dir)
+    tick(a, 4, dir)
     assert.equal(hits.length, 1)
-    assert.equal(hits[0].x, dir * 14)
+    assert.equal(hits[0].x, dir * 28)
     assert.equal(hits[0].nx, -dir)
     tick(a, 0.45, -dir)
     tick(a, 2, dir)
@@ -295,13 +351,13 @@ test('walker sparks occur only at damaging touchdowns', () => {
   a.action('Space')
   tick(a, 2)
   assert.equal(hits.length, 0)
-  a.x = 20
+  a.x = 40
   a.grounded = false
   a.y = a.peak = 19
   tick(a, 2)
   assert.equal(hits.length, 1)
   assert.equal(hits[0].y, 6.5)
-  assert.equal(hits[0].x, 20)
+  assert.equal(hits[0].x, 40)
   assert.equal(hits[0].ny, 1)
   assert.ok(a.health < 100)
 })
@@ -348,15 +404,15 @@ test('kneeling reverses smoothly and stands before moving, jumping or launching'
   }
 })
 
-test('open jumps reach overhead during compression and lower both arms on descent', () => {
+test('open jumps keep the arms below the overhead reach', () => {
   const a = new Arena()
   a.action('Space')
   tick(a, 0.17)
-  assert.ok(a.grounded && a.jumpReach === 1 && !a.grab)
+  assert.ok(a.grounded && a.jumpReach === 0 && !a.grab)
   tick(a, 0.48)
-  assert.ok(a.vy > 0 && a.jumpReach === 1)
+  assert.ok(a.vy > 0 && a.jumpReach === 0)
   tick(a, 0.42)
-  assert.ok(a.vy < 0 && a.jumpReach > 0 && a.jumpReach < 1)
+  assert.ok(a.vy < 0 && a.jumpReach === 0)
   tick(a, 0.45)
   assert.ok(a.grounded && a.jumpReach === 0)
 })
@@ -413,9 +469,9 @@ test('walk and run off every deck without losing the stride or skipping the fall
   for (const dir of [-1, 1])
     for (const run of [false, true])
       for (const [edge, top, floor] of [
-        [14, 6.5, 0],
-        [30, 15, 6.5],
-        [48, 23, 15],
+        [28, 6.5, 0],
+        [60, 15, 6.5],
+        [96, 23, 15],
       ]) {
         const a = new Arena()
         a.x = -dir * (edge + 4)
@@ -453,30 +509,122 @@ test('walking and running preserve horizontal launch velocity on key release', (
     assert.equal(a.vx, vx)
   }
 })
-test('running jumps reach for the ledge progressively before locking the grip', () => {
-  for (const dir of [-1, 1]) {
+test('moving jump keeps every step of horizontal travel through the crouch and liftoff', () => {
+  for (const dir of [-1, 1])
+    for (const run of [false, true])
+      for (const held of [false, true]) {
+        const a = new Arena()
+        a.dir = dir
+        tick(a, 0.78, dir, 0, run)
+        const { vx, x } = a
+        a.action('Space')
+        for (let i = 1; i <= 42; i++) {
+          tick(a, 1 / 120, held ? dir : 0, 0, run)
+          assert.equal(a.vx, vx)
+          assert.ok(Math.abs(a.x - x - (vx * i) / 120) < 1e-6)
+        }
+        assert.ok(a.jumping)
+      }
+})
+test('both boots stay planted through moving jump compression and runs lean farther', () => {
+  const rig = build(new Scene(), () => {})
+  const boots = rig.root.getObjectsByProperty('name', 'boot')
+  const lean = []
+  for (const run of [false, true]) {
     const a = new Arena()
-    a.dir = dir
-    tick(a, 0.75, dir, 0, true)
+    tick(a, 0.75, 1, 0, run)
     a.action('Space')
-    let blend = 0,
-      partial = 0
-    for (let i = 0; i < 170 && a.mode === 'walker'; i++) {
-      a.step(1 / 120, {})
-      assert.ok(a.gripBlend >= blend && a.gripBlend - blend < 0.08)
-      blend = a.gripBlend
-      if (blend > 0 && blend < 1) partial++
+    tick(a, 0.075, 1, 0, run)
+    let anchors, startHeight
+    for (let i = 0; i < 17; i++) {
+      const g = a.gait
+      rig.walker(0, g.phase, g.stride, g.run, {
+        ...g,
+        jump: a.jumpPose,
+        dip: a.jumpDip,
+        pitch: a.jumpDip * 0.25,
+      })
+      rig.root.position.x = a.x
+      const points = boots.map((b) => b.getWorldPosition(new Vector3()))
+      anchors ??= points
+      startHeight ??= rig.root.position.y
+      points.forEach((p, j) => {
+        assert.ok(Math.abs(p.y - 0.28) < 1e-5)
+        assert.ok(Math.abs(p.x - anchors[j].x) < 1e-5)
+      })
+      if (i === 9) {
+        assert.ok(rig.root.position.y < startHeight - 0.25)
+        lean.push(rig.root.getObjectByName('helmet').getWorldPosition(new Vector3()).x - a.x)
+      }
+      tick(a, 1 / 120, 1, 0, run)
     }
-    assert.ok(partial > 15)
-    assert.equal(a.mode, 'climb')
-    assert.equal(blend, 1)
+    tick(a, 0.1)
+    assert.ok(a.jumping && a.jumpPose.lift > 0)
   }
+  assert.ok(lean[1] > lean[0] + 0.1)
+})
+test('moving jumps carry the stride past takeoff and never grab a lip', () => {
+  for (const dir of [-1, 1])
+    for (const run of [false, true]) {
+      const a = new Arena()
+      a.dir = dir
+      a.x = dir * (28 - (run ? 10 : 4))
+      tick(a, 0.75, dir, 0, run)
+      const lead = -a.gait.side
+      a.action('Space')
+      tick(a, 0.7)
+      assert.equal(a.jumpPose.lead, lead)
+      assert.ok(a.jumpPose.tuck > 0.9 && !a.jumpReach)
+      tick(a, 1)
+      assert.ok(a.grounded && a.y === 0 && a.mode === 'walker')
+    }
+})
+test('short approach step aligns a standing jump from either side of the ideal gap', () => {
+  for (const gap of [0.4, 2.95]) {
+    const a = new Arena()
+    a.x = 60 - gap
+    a.y = 6.5
+    a.action('Space')
+    assert.ok(a.alignment)
+    tick(a, 1.55)
+    assert.equal(a.mode, 'climb')
+    assert.ok(a.startY > 15 - 3.8)
+  }
+})
+test('jetpack restarts in air and runs for 15 seconds with a minute refill', () => {
+  const a = new Arena()
+  a.action('Space')
+  tick(a, 0.95)
+  assert.ok(a.vy < 0 && a.fuel === 15)
+  const press = (n) => {
+    for (let i = 0; i < n * 120; i++) a.step(1 / 120, { space: true, dx: -1 })
+  }
+  press(0.4)
+  assert.ok(a.jet && a.vy > 0 && a.x === 0)
+  press(14.6)
+  assert.equal(a.fuel, 0)
+  press(0.1)
+  assert.ok(!a.jet && a.fuel === 0)
+  a.y = a.peak = 0
+  tick(a, 30)
+  assert.ok(Math.abs(a.fuel - 7.5) < 1e-7)
+  tick(a, 30)
+  assert.ok(a.fuel > 14.999)
+})
+test('helicopter uses a full tank in 45 seconds then returns to walker', () => {
+  const a = fly()
+  a.fuel = 15
+  tick(a, 44.9)
+  assert.equal(a.mode, 'flight')
+  tick(a, 0.11)
+  assert.equal(a.mode, 'return')
+  assert.equal(a.fuel, 0)
 })
 test('wall impact eases out the stride and rebounds just once per sustained press', () => {
   for (const dir of [-1, 1]) {
     const a = new Arena()
     a.dir = dir
-    for (let i = 0; i < 650 && !a.rebound; i++) a.step(1 / 120, { dx: dir })
+    for (let i = 0; i < 1300 && !a.rebound; i++) a.step(1 / 120, { dx: dir })
     assert.ok(a.rebound)
     const contact = a.x * dir,
       stride = a.gait.stride

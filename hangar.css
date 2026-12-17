@@ -310,3 +310,54 @@ button {
     display: none;
   }
 }
+
+.health.fuel {
+  width: clamp(86px, 10vw, 160px);
+}
+.fuel + .health {
+  margin-left: 0;
+}
+#tank {
+  height: 8px;
+  background: #ffab58;
+}
+#fuel {
+  color: #ffc58c;
+}
+@media (max-width: 1100px) {
+  #telemetry {
+    position: static;
+    transform: none;
+  }
+  .sector {
+    display: none;
+  }
+  footer {
+    flex-direction: column;
+  }
+}
+@media (max-width: 740px) {
+  #telemetry {
+    position: absolute;
+    transform: translateX(-50%);
+    top: 62px;
+  }
+  .brand {
+    font-size: 18px;
+  }
+  .keys {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
+@media (max-width: 490px) {
+  .brand {
+    font-size: 0;
+  }
+  .health {
+    letter-spacing: 0;
+  }
+  .health.fuel {
+    width: 72px;
+  }
+}

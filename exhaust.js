@@ -105,8 +105,8 @@ export function createExhaust(scene, root) {
       }
     }
   })
-  return (progress, returning, time, dt) => {
-    const power = thrust(progress, returning)
+  return (progress, returning, time, dt, jet = false) => {
+    const power = jet ? 1.55 : thrust(progress, returning)
     for (const update of engines) update(power, time, dt)
   }
 }

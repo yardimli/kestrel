@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kestrel 07 · Animation lab</title>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./node_modules/three/build/three.module.js",
+          "three/addons/": "./node_modules/three/examples/jsm/"
+        }
+      }
+    </script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        background: #0d1925;
+        color: #ecf5ff;
+        font: 15px system-ui;
+      }
+      header,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 18px 4vw;
+        flex-wrap: wrap;
+      }
+      header {
+        border-bottom: 1px solid #364859;
+      }
+      h1 {
+        font: italic 900 23px Arial;
+        margin: 0 auto 0 0;
+        letter-spacing: -1px;
+      }
+      b {
+        color: #ff803e;
+      }
+      a {
+        color: #a4dce3;
+        text-decoration: none;
+      }
+      main {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        background: radial-gradient(ellipse at 50% 42%, #436073, #172938 78%);
+      }
+      canvas {
+        display: block;
+        position: absolute;
+        inset: 0;
+      }
+      .labels {
+        position: absolute;
+        bottom: 4%;
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        text-align: center;
+        pointer-events: none;
+        color: #d7ecf4;
+        font: 600 clamp(10px, 1.5vw, 14px) monospace;
+        letter-spacing: 2px;
+      }
+      footer {
+        border-top: 1px solid #415666;
+      }
+      select,
+      button {
+        background: #182f40;
+        color: white;
+        border: 1px solid #557188;
+        border-radius: 6px;
+        padding: 9px;
+        font: inherit;
+      }
+      button {
+        cursor: pointer;
+        min-width: 80px;
+        background: #f56b31;
+        color: #101c28;
+        font-weight: bold;
+      }
+      input {
+        accent-color: #ff783d;
+        min-width: 80px;
+        flex: 1;
+      }
+      output {
+        font: 13px monospace;
+        color: #a4dce3;
+      }
+      #clip {
+        width: min(225px, 60vw);
+      }
+      #steps {
+        display: flex;
+        gap: 3px;
+        padding: 0 4vw;
+        background: #172938;
+      }
+      @media (max-width: 960px) {
+        #steps {
+          display: grid;
+          grid-template-columns: repeat(5, 1fr);
+        }
+      }
+      #steps[hidden] {
+        display: none;
+      }
+      #steps button {
+        flex: 1;
+        min-width: 0;
+        padding: 7px 0;
+        background: #243c50;
+        color: #b8cbd8;
+        font: 600 clamp(10px, 1.3vw, 13px) system-ui;
+        border: 0;
+        border-radius: 3px;
+      }
+      #steps button[aria-current='true'] {
+        background: #ff783d;
+        color: #101c28;
+      }
+      #steps button:hover {
+        color: white;
+      }
+      #status {
+        color: #aec3d6;
+        font-size: 13px;
+      }
+      @media (max-width: 680px) {
+        header,
+        footer {
+          padding: 10px;
+          gap: 8px;
+        }
+        #status {
+          display: none;
+        }
+        input {
+          flex-basis: 100%;
+          order: 3;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>KESTREL <b>07</b> &nbsp; / &nbsp; ANIMATION LAB</h1>
+      <select id="view" aria-label="View angle">
+        <option value="0">Side</option>
+        <option value="-45">Three-quarter</option>
+        <option value="-90">Front</option>
+        <option value="90">Back</option>
+      </select>
+      <span id="status">Loading motion library…</span><a href="./hangar.html">Hangar ↗</a>
+    </header>
+    <main>
+      <canvas></canvas>
+      <div class="labels"><span>QUATERNIUS</span><span>KESTREL 07</span></div>
+    </main>
+    <nav id="steps" aria-label="Sequence stages"></nav>
+    <footer>
+      <select id="rig" aria-label="Kestrel rig">
+        <option value="new">Articulated</option>
+        <option value="old">Original</option>
+      </select>
+      <select id="clip" aria-label="Animation"></select
+      ><button id="play">Pause</button
+      ><select id="speed" aria-label="Playback speed">
+        <option value=".25">¼×</option>
+        <option value=".5">½×</option>
+        <option selected value="1">1×</option></select
+      ><input
+        id="seek"
+        type="range"
+        min="0"
+        max="1000"
+        value="0"
+        aria-label="Animation position"
+      /><output></output>
+    </footer>
+    <script type="module" src="./animation-lab.js"></script>
+  </body>
+</html>

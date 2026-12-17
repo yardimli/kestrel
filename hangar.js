@@ -93,6 +93,10 @@ function command(code) {
     entryAngle = tail
   }
   if (code === 'KeyR') {
+    handoff = null
+    previousMode = 'walker'
+    winding = false
+    reaching = false
     sparks.reset()
     held.clear()
     $('over').close()
@@ -205,8 +209,26 @@ function explosion() {
   if (sim.mode === 'broken' && t > 0.68 && !$('over').open) $('over').showModal()
 }
 
+// Begin an interrupt from the last rendered joints, including when a
+// queued command starts between frames. Keep world travel and rotor spin
+// under the simulation's control throughout the blend.
+let previousMode = 'walker',
+  winding = false,
+  reaching = false,
+  handoff = null
 function animate(dt) {
   const { mode, x, y, age, gait } = sim
+  if (mode === 'launch' && previousMode === 'walker') {
+    handoff = { blend: model.captureWalker(sim.base), duration: 0.17 * 1.68, elapsed: 0, mode }
+  } else if (mode === 'walker' && sim.windup && !winding && previousMode === 'walker') {
+    handoff = { blend: model.captureWalker(y), duration: 0.065, elapsed: 0, mode }
+  }
+  if (mode === 'walker' && reaching && !sim.grab && sim.jet) {
+    handoff = { blend: model.captureWalker(y), duration: 0.14, elapsed: 0, mode, armsOnly: true }
+  }
+  reaching = !!sim.grab
+  previousMode = mode
+  winding = !!sim.windup
   let progress = 0,
     back = false,
     pitch = 0
@@ -223,6 +245,7 @@ function animate(dt) {
     const swing = hang ? Math.sin(Math.PI * smooth(age, 0.09, 1)) : 0
     const arms = {
       reach,
+      jump: sim.jumpPose,
       handX: sim.grab ? T.MathUtils.lerp(0.95, Math.abs(sim.grab.edge - x) + 0.04, grip) : 0.95,
       handY: sim.grab ? T.MathUtils.lerp(6.22, sim.grab.top - y + 0.09, grip) : 6.22,
     }
@@ -257,7 +280,9 @@ function animate(dt) {
     angle = tail = 0
   } else if (mode === 'launch') {
     progress = Math.min(1, age / 1.68)
-    model.pose(progress, 0)
+    // Blend directly toward the loaded launch pose, skipping the
+    // transformation clip's neutral first frame.
+    model.pose(handoff?.mode === 'launch' ? Math.max(progress, 0.17) : progress, 0)
     const lift = root.position.y
     // Preserve planted feet during compression. Blend into game altitude
     // once the walker is airborne and settle onto the flight controller.
@@ -266,7 +291,7 @@ function animate(dt) {
     angle = extendingRotor(progress, flightTiming).angle
   } else if (mode === 'return') {
     back = true
-    progress = 1 - 0.72 * clamp(age / 1.52, 0, 1)
+    progress = 1 - (1 - flightTiming.rotorEnd) * clamp(age / 1.52, 0, 1)
     model.pose(progress, sim.gear, true)
     root.position.y = y
     angle = brake((1 - progress) * flightTiming.returnSeconds)
@@ -278,10 +303,8 @@ function animate(dt) {
   } else if (mode !== 'broken') {
     progress = 1
     model.pose(1, sim.gear, false, 1, 0)
-    const drift = mode === 'flight' ? smooth(age, 0, 0.6) : 0
-    root.position.y = y + drift * 0.08 * Math.sin(time * 2.4)
-    root.rotation.x = drift * 0.035 * Math.sin(time * 1.8)
-    pitch = sim.tilt + drift * 0.017 * Math.sin(time * 2.2)
+    root.position.y = y
+    pitch = sim.tilt
     angle = (angle + dt * sim.rpm) % (2 * Math.PI)
     tail = (tail + dt * sim.rpm) % (2 * Math.PI)
   }
@@ -290,8 +313,25 @@ function animate(dt) {
   // Turn through the front-facing pose as the boots exchange support.
   root.rotation.y = mode === 'walker' ? sim.walkerYaw : sim.heading
   root.rotation.z += pitch
+  if (sim.hoverWeight) {
+    root.position.y += sim.hoverWeight * 0.08 * Math.sin(time * 2.4)
+    root.rotation.x += sim.hoverWeight * 0.035 * Math.sin(time * 1.8)
+    root.rotation.z += sim.hoverWeight * 0.017 * Math.sin(time * 2.2)
+  }
+  if (handoff) {
+    handoff.elapsed += dt
+    if (mode !== handoff.mode || handoff.elapsed >= handoff.duration) handoff = null
+    else {
+      const height = root.position.y
+      handoff.blend(
+        smooth(handoff.elapsed, 0, handoff.duration),
+        mode === 'launch' ? sim.fromGround : sim.grounded,
+      )
+      if (handoff.armsOnly) root.position.y = height
+    }
+  }
   model.spin(angle, tail)
-  exhaust(progress, back, time, dt)
+  exhaust(progress, back, time, dt, sim.jet)
   explosion()
   const ground = sim.ground
   shadow.position.set(x, ground + 0.025, 0)
@@ -331,13 +371,19 @@ function hud() {
   $('kneel').disabled = !sim.canKneel
   $('kneel').setAttribute('aria-pressed', String(sim.kneeling))
   $('kneelLabel').textContent = sim.kneeling ? 'Stand' : 'Kneel'
+  const fuel = Math.ceil((sim.fuel * 100) / 15)
+  if ($('fuel').textContent !== fuel + '%') {
+    $('fuel').textContent = fuel + '%'
+    $('tank').style.width = fuel + '%'
+    $('tank').style.background = fuel <= 15 ? '#ff6127' : ''
+  }
   if (lastMode !== mode) {
     lastMode = mode
     const walking = ['walker', 'climb', 'launch'].includes(mode)
     $('mode').textContent = mode
     $('move').textContent = walking ? 'Walk' : 'Fly'
     $('extra').innerHTML = walking
-      ? '<kbd>Shift</kbd> Run &nbsp; <kbd>Space</kbd> Jump'
+      ? '<kbd>Shift</kbd> Run &nbsp; <kbd>Space</kbd> Jump / hold for jets'
       : '<kbd>↑</kbd><kbd>↓</kbd> Altitude'
     $('land').textContent = mode === 'parked' ? 'Take off' : 'Land'
   }
@@ -356,7 +402,8 @@ function hud() {
         : gear === 1
           ? 'Gear down   ·   L to land'
           : 'Gear up   ·   D to deploy'
-  if (sim.nearLedge) hint = 'Jump toward the edge to pull up'
+  if (sim.nearLedge) hint = 'Stop and tap Space to climb'
+  if (mode === 'return' && !sim.fuel) hint = 'Fuel empty · returning to walker'
   if (mode === 'parked') hint = 'L   /   Take off'
   $('message').classList.toggle('above', mode === 'walker' && sim.noticeTime > 0)
   $('message').textContent = sim.noticeTime > 0 ? sim.notice : hint
@@ -371,11 +418,17 @@ renderer.setAnimationLoop((now) => {
   const input = {
     dx: axis('ArrowRight', 'ArrowLeft'),
     dy: axis('ArrowUp', 'ArrowDown'),
+    space: held.has('Space'),
     run: held.has('ShiftLeft') || held.has('ShiftRight'),
   }
   remainder += dt
   while (remainder >= 1 / 120) {
+    const before = sim.mode
     sim.step(1 / 120, input)
+    if (before === 'flight' && sim.mode === 'return') {
+      brake = returnRotor(angle, flightTiming)
+      entryAngle = tail
+    }
     remainder -= 1 / 120
   }
   animate(dt)

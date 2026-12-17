@@ -468,7 +468,8 @@ function jump(progress, returning, climb) {
 // Build the rig once. The returned pose, walker and spin functions keep
 // references to its pivots and update them in place on subsequent frames.
 // Tests can supply a no-op badge painter to run without a browser canvas.
-export function build(scene, paintBadge = badge) {
+export function build(scene, paintBadge = badge, articulated = false) {
+  const joints = []
   const root = group(scene),
     core = group(root),
     cabin = group(core)
@@ -485,8 +486,19 @@ export function build(scene, paintBadge = badge) {
     [0.48, 0, 0.14, 0.17],
   ])
   const spine = group(root)
-  cyl(spine, joint, 0, 0, 0, 0.36, 0.8, 'y')
-  for (let i = 0; i < 3; i++) cyl(spine, steel, 0, i * 0.16 - 0.19, 0, 0.395, 0.07, 'y')
+  const vertebrae = []
+  if (articulated) {
+    // Overlapping cylindrical sections keep the waist closed as it flexes.
+    for (let i = 0; i < 3; i++) {
+      const section = group(vertebrae[i - 1] || root, 0, i ? 0.25 : 0.16)
+      cyl(section, joint, 0, 0.12, 0, 0.36, 0.31, 'y')
+      cyl(section, steel, 0, 0.13, 0, 0.395, 0.07, 'y')
+      vertebrae.push(section)
+    }
+  } else {
+    cyl(spine, joint, 0, 0, 0, 0.36, 0.8, 'y')
+    for (let i = 0; i < 3; i++) cyl(spine, steel, 0, i * 0.16 - 0.19, 0, 0.395, 0.07, 'y')
+  }
   for (const side of [-1, 1]) {
     const wall = group(core, 0, 0, 0.524 * side)
     panel(wall, shell, [
@@ -690,21 +702,58 @@ export function build(scene, paintBadge = badge) {
       box(shin, orange, 0.312, 0.188, 0, 0.11, 0.13, 0.395)
     }
     disc(shin, s, 1.165, 0, 0.119, 0.145)
-    panel(foot, rubber, [
-      [-0.26, -0.195, 0.084, 0.146],
-      [0.44, -0.195, 0.084, 0.193],
-      [0.543, -0.205, 0.069, 0.156],
-    ])
-    panel(foot, shell, [
-      [-0.244, -0.046, 0.154, 0.159],
-      [0.06, -0.04, 0.185, 0.19],
-      [0.32, -0.077, 0.105, 0.192],
-    ])
-    panel(foot, orange, [
-      [0.095, -0.046, 0.125, 0.185],
-      [0.37, -0.078, 0.106, 0.199],
-      [0.543, -0.136, 0.055, 0.157],
-    ])
+    // The lab splits the sole at the ball of the foot. The flight rig
+    // retains its single-piece boot for folding into the tail.
+    const toePivot = articulated ? group(foot, 0.21, -0.18, 0) : null
+    if (articulated) {
+      panel(foot, rubber, [
+        [-0.26, -0.195, 0.084, 0.146],
+        [0.207, -0.195, 0.084, 0.193],
+      ])
+      panel(foot, shell, [
+        [-0.244, -0.046, 0.154, 0.159],
+        [0.06, -0.04, 0.185, 0.19],
+        [0.208, -0.074, 0.115, 0.191],
+      ])
+      cyl(toePivot, joint, 0, 0, 0, 0.078, 0.385)
+      panel(toePivot, rubber, [
+        [0.003, -0.015, 0.084, 0.193],
+        [0.23, -0.015, 0.084, 0.193],
+        [0.333, -0.025, 0.069, 0.156],
+      ])
+      panel(toePivot, orange, [
+        [0.004, 0.108, 0.108, 0.19],
+        [0.16, 0.102, 0.106, 0.199],
+        [0.333, 0.044, 0.055, 0.157],
+      ])
+    } else {
+      panel(foot, rubber, [
+        [-0.26, -0.195, 0.084, 0.146],
+        [0.44, -0.195, 0.084, 0.193],
+        [0.543, -0.205, 0.069, 0.156],
+      ])
+      panel(foot, shell, [
+        [-0.244, -0.046, 0.154, 0.159],
+        [0.06, -0.04, 0.185, 0.19],
+        [0.32, -0.077, 0.105, 0.192],
+      ])
+      panel(foot, orange, [
+        [0.095, -0.046, 0.125, 0.185],
+        [0.37, -0.078, 0.106, 0.199],
+        [0.543, -0.136, 0.055, 0.157],
+      ])
+    }
+    joints.push({
+      s,
+      thigh,
+      shin,
+      foot,
+      toePivot,
+      shoulder,
+      upper,
+      arm,
+      suffix: s > 0 ? '_r' : '_l',
+    })
     const kneePlate = group(shin)
     panel(kneePlate, joint, [
       [-0.161, 0.151, 0.068, 0.12],
@@ -773,16 +822,23 @@ export function build(scene, paintBadge = badge) {
         const support = 1 - ease((clearance - heel) / 0.48)
         y = Math.max(y, ankleHeight + Math.min(drop, 1.2) * support)
       }
+      // Preserve the lead boot from the last stride. Drive its knee up,
+      // fold the opposite heel back, then reach for the floor one foot first.
+      const jump = motion.jump
+      if (jump) {
+        const { lead, weight, run: pace, lift: drive, tuck: fold, land } = jump
+        const front = s === lead
+        const split = front ? 0.5 + 0.36 * pace : -0.48 - 0.42 * pace
+        const height = front
+          ? drive * (0.67 + 0.41 * pace + 0.28 * fold) * (1 - land)
+          : fold * (0.32 + 0.61 * pace) * (1 - land) + land * (0.18 + 0.4 * pace)
+        x = mix(x, mix((jump.offset ?? 0) + (front ? 0.19 : -0.19), split, drive), weight)
+        y = mix(y, ankleHeight + height, weight)
+      }
       const drop = root.position.y - y
       // Two-link inverse kinematics keeps both leg segments rigid.
-      const bend = Math.acos(
-        T.MathUtils.clamp((x * x + drop * drop - 1.19 ** 2 - 1.17 ** 2) / (2 * 1.19 * 1.17), -1, 1),
-      )
-      thigh.rotation.z =
-        Math.atan2(-drop, x) + Math.atan2(1.17 * Math.sin(bend), 1.19 + 1.17 * Math.cos(bend))
-      shin.rotation.z = -bend
-      foot.rotation.z =
-        bend - thigh.rotation.z - toe - lift * stride * (0.3 + 0.62 * run) * (1 - swing)
+      solveLeg(foot, x, drop, -toe - lift * stride * (0.3 + 0.62 * run) * (1 - swing))
+      if (jump && s !== jump.lead) foot.rotation.z -= jump.weight * jump.tuck * 0.52
       const armSwing = -Math.cos(2 * pi * cycle) * stride
       shoulder.position.x += lean * 1.4 + armSwing * 0.103
       shoulder.position.y += breath
@@ -792,6 +848,11 @@ export function build(scene, paintBadge = badge) {
       cap.rotation.z += armSwing * 0.22
       upper.rotation.z += knee * (s > 0 ? -0.11 : 0.45)
       arm.rotation.z += knee * (s > 0 ? 0.68 : 0.36)
+      if (jump) {
+        const swing = jump.weight * (s === jump.lead ? -1 : 1)
+        upper.rotation.z += swing * (0.32 + 0.27 * jump.run)
+        arm.rotation.z += jump.weight * (0.26 + 0.43 * jump.run)
+      }
       // During a ledge pull, solve the shoulder and elbow toward the
       // deck lip. Blend back into the normal arm pose as the feet clear it.
       if (motion.reach) {
@@ -912,13 +973,73 @@ export function build(scene, paintBadge = badge) {
     for (const update of gears) update(gear)
   }
 
+  // Capture only articulated pivots. Blend from the last displayed pose
+  // when an action interrupts a stride, a landing or a turn. Re-solve the
+  // legs at interpolated ankle targets so planted soles stay on the deck.
+  function captureWalker(base) {
+    const pivots = []
+    root.traverse((part) => {
+      if (part.isGroup) pivots.push([part, part.position.clone(), part.quaternion.clone()])
+    })
+    const height = root.position.y - base
+    const boots = root.getObjectsByProperty('name', 'boot')
+    function ankle(boot, h) {
+      const shin = boot.parent,
+        thigh = shin.parent
+      const a = thigh.rotation.z,
+        b = a + shin.rotation.z
+      return {
+        x: 1.19 * Math.cos(a) + 1.17 * Math.cos(b),
+        y: h + 1.19 * Math.sin(a) + 1.17 * Math.sin(b),
+        angle: b + boot.rotation.z,
+      }
+    }
+    const starts = boots.map((boot) => ankle(boot, height))
+    return (u, grounded) => {
+      const targetHeight = root.position.y - base
+      const ends = boots.map((boot) => ankle(boot, targetHeight))
+      for (const [part, pos, q] of pivots) {
+        if (part !== root) part.position.lerp(pos, 1 - u)
+        part.quaternion.slerp(q, 1 - u)
+      }
+      root.position.y = base + mix(height, targetHeight, u)
+      if (grounded)
+        boots.forEach((boot, i) => {
+          const start = starts[i],
+            end = ends[i]
+          solveLeg(
+            boot,
+            mix(start.x, end.x, u),
+            root.position.y - base - mix(start.y, end.y, u),
+            mix(start.angle, end.angle, u),
+          )
+        })
+    }
+  }
+
+  function solveLeg(boot, x, drop, angle) {
+    const shin = boot.parent,
+      thigh = shin.parent
+    const bend = Math.acos(
+      T.MathUtils.clamp((x * x + drop * drop - 1.19 ** 2 - 1.17 ** 2) / (2 * 1.19 * 1.17), -1, 1),
+    )
+    thigh.rotation.z =
+      Math.atan2(-drop, x) + Math.atan2(1.17 * Math.sin(bend), 1.19 + 1.17 * Math.cos(bend))
+    shin.rotation.z = -bend
+    boot.rotation.z = bend - thigh.rotation.z + angle
+  }
+
   // Reset the joints to a standing pose before adding gait offsets each
   // frame. This prevents small breathing and leaning offsets accumulating.
   function walker(time, phase, stride, run, motion = {}) {
     const { dip = 0, shift = 0, pitch = 0 } = motion
     pose(0, 0)
     const breath = Math.sin(time * 2.35) * 0.028 * (1 - stride)
-    const lean = stride * mix(0.076, 0.245, run) + pitch + 0.14 * (motion.kneel || 0)
+    // Fade the walking cycle out as the boots settle into the launch stance.
+    if (motion.jump && !motion.jump.lift) stride *= 1 - motion.jump.weight
+    const jumpLean = motion.jump ? motion.jump.weight * (0.08 + 0.28 * motion.jump.run) : 0
+    const lean =
+      stride * mix(0.076, 0.245, run) + pitch + 0.14 * (motion.kneel || 0) + jumpLean * (1 - stride)
     const bounce = Math.cos(4 * pi * (phase - mix(0.29, 0.185, run)))
     root.position.y = mix(
       root.position.y,
@@ -929,6 +1050,14 @@ export function build(scene, paintBadge = badge) {
     // toward the supporting leg without moving either boot sideways.
     root.position.y -= dip + 1.06 * (motion.kneel || 0)
     // Stay within the rigid leg's reach even on a long running step.
+    if (motion.jump) {
+      const j = motion.jump
+      const extension = j.weight * mix(Math.abs(j.offset ?? 0) + 0.19, 0.48 + 0.42 * j.run, j.lift)
+      root.position.y = Math.min(
+        root.position.y,
+        ankleHeight + Math.sqrt(2.36 ** 2 - extension ** 2),
+      )
+    }
     if (motion.feet) {
       const support = motion.feet[motion.side]
       root.position.y = Math.min(root.position.y, ankleHeight + Math.sqrt(2.36 ** 2 - support ** 2))
@@ -953,5 +1082,18 @@ export function build(scene, paintBadge = badge) {
     spinTail(tailAngle)
   }
   pose(0, 0)
-  return { root, pose, spin, walker }
+  // Lab-only hierarchy. Reparent at rest so that all armor keeps its
+  // initial alignment. The gameplay rig continues to use the pose solver.
+  if (articulated) {
+    const chest = vertebrae[2]
+    chest.attach(core)
+    chest.attach(neck)
+    for (const j of joints) {
+      pelvis.attach(j.thigh)
+      j.collar = group(chest, 0, 0.8, j.s * 0.43)
+      cyl(j.collar, joint, 0, 0, j.s * 0.23, 0.119, 0.49)
+      j.collar.attach(j.shoulder)
+    }
+  }
+  return { root, pose, spin, walker, captureWalker, joints, pelvis, vertebrae, head }
 }

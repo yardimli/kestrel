@@ -3,6 +3,8 @@ import { GroundGait as Gait } from './ground-gait.js'
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const approach = (v, t, d) => v + clamp(t - v, -d, d)
 const ease = (u) => u * u * (3 - 2 * u)
+// Moving takeoffs share the 220 ms jump window with standing jumps.
+const plantTime = 0.065
 const walkRadius = 1.65,
   walkHeight = 5.55,
   rotorRadius = 4.22
@@ -39,6 +41,41 @@ export class Arena {
   mode = 'walker'
   grounded = true
   health = 100
+  // Fuel is measured in seconds of full jet thrust.
+  fuel = 15
+  jet = false
+  assisted = false
+  alignment = null
+  jumpStep = null
+  airTime = 0
+  get jumpPose() {
+    if (!this.jumpStep || this.mode !== 'walker') return null
+    const weight = this.windup
+      ? ease(clamp(this.windup / plantTime, 0, 1))
+      : this.jumping
+        ? 1
+        : ease(clamp((this.recover - 0.1) / 0.34, 0, 1))
+    if (!weight) return null
+    // Hold both soles flat through extension. Start the knee drive in flight.
+    const lift = this.windup ? 0 : this.jumping ? ease(Math.min(1, this.airTime / 0.16)) : 1
+    const tuck = this.jumping ? ease(Math.min(1, this.airTime / 0.32)) : 0
+    const land = this.grounded
+      ? this.windup
+        ? 0
+        : 1
+      : this.vy >= 0
+        ? 0
+        : ease(clamp(1 - this.altitude / 3, 0, 1))
+    // The hips pass over a fixed pair of boot contacts. Release the
+    // offset into the airborne split instead of dragging the soles.
+    const offset = this.windup ? this.plantOffset : this.releaseOffset
+    return { ...this.jumpStep, offset, weight, lift, tuck, land }
+  }
+  releaseOffset = 0
+  get plantOffset() {
+    if (this.jumpStep?.anchor === undefined) return 0
+    return (this.jumpStep.anchor - this.x) * this.dir
+  }
   wallContact = 0
   overheadContact = false
   wind = 0
@@ -49,9 +86,14 @@ export class Arena {
   tilt = 0
   reverse = 0
   turn = 0
+  hoverExit = 0
   fullTurns = 0
   // Interpolate the visible heading even when the desired direction has
   // already changed. Pitch and the renderer must use the same heading.
+  get hoverWeight() {
+    if (this.mode === 'flight') return ease(Math.min(1, this.age / 0.6))
+    return this.hoverExit * (1 - ease(Math.min(1, this.age / 0.32)))
+  }
   get heading() {
     // Positive yaw takes the nose through -Z on the first half-turn
     // (away from the side camera) and +Z on the return trip.
@@ -65,6 +107,7 @@ export class Arena {
     return (
       this.mode === 'walker' &&
       this.grounded &&
+      !this.alignment &&
       !this.windup &&
       !this.recover &&
       this.gait.state === 'idle' &&
@@ -74,6 +117,7 @@ export class Arena {
   dropHeight = 0
   jumping = false
   windup = 0
+  initialDip = 0
   takeoffVX = 0
   airFacing = null
   // Rotate around the hips without applying thrust. A late turn can
@@ -111,32 +155,42 @@ export class Arena {
   // A direction pressed together with Space works even if no simulation
   // frame ran between key presses. Only the crouch can add momentum.
   jumpDirection(dx) {
-    if (!this.windup || !dx || Math.abs(this.takeoffVX) > 0.45) return
+    if (this.grab || !this.windup || !dx || Math.abs(this.takeoffVX) > 0.45) return
     this.dir = dx
     this.takeoffVX = dx * 3.3
+    this.jumpStep = { lead: -this.gait.side, run: 0 }
     if (this.gait.state === 'turning') this.gait = new Gait()
   }
   get gripBlend() {
     return ease(clamp(this.reachTime / 0.18, 0, 1))
   }
-  aimForLedge(dt) {
-    // Anticipate the wall by one reach duration. The actual grip still
-    // requires the hands to be within reach of the lip.
-    const speed = this.windup ? this.takeoffVX : this.vx
-    this.grab =
-      this.airFacing === null ? this.ledgeAhead(0.2 * Math.max(0, speed * this.dir)) : null
-    this.reachTime = this.grab ? Math.min(0.18, this.reachTime + dt) : 0
-  }
-  // Lift during the crouch, hold through the apex, then lower the arms
-  // with the fall. Short jumps under a deck finish the swing sooner.
+  // Only a stationary jump at a lip reaches overhead. Sweep the
+  // hands down to the edge during the last part of the rise.
   get jumpReach() {
-    if (this.windup) return ease(Math.min(1, this.windup / 0.16))
-    if (!this.jumping) return 0
-    if (this.vy >= 0) return 1
-    const fall = Math.min(3.2, this.peak - this.ground)
-    return fall > 0 ? 1 - ease(clamp((this.peak - this.y) / fall, 0, 1)) : 0
+    return this.grab ? (this.windup ? ease(Math.min(1, this.windup / 0.18)) : 1) : 0
   }
   get jumpDip() {
+    // A second push-off reverses the recovery from the current pelvis
+    // height. Never extend to neutral between landing and compression.
+    if (this.windup && this.initialDip > 0) {
+      const depth = Math.max(
+        this.initialDip,
+        this.jumpStep ? 0.63 + 0.13 * this.jumpStep.run : 0.53,
+      )
+      const t = this.windup
+      if (t < 0.15) return this.initialDip + (depth - this.initialDip) * ease(t / 0.15)
+      return depth * (1 - ease((t - 0.15) / 0.07))
+    }
+    if (this.jumpStep && this.windup) {
+      // Match the lower running hip height as the last stride settles,
+      // then compress with both boots planted before pushing off.
+      const t = this.windup
+      const settle = 0.2 + 0.2 * this.jumpStep.run
+      const depth = 0.63 + 0.13 * this.jumpStep.run
+      if (t < plantTime) return settle * ease(t / plantTime)
+      if (t < 0.15) return settle + (depth - settle) * ease((t - plantTime) / (0.15 - plantTime))
+      return depth * (1 - ease((t - 0.15) / 0.07))
+    }
     const u = this.windup / 0.22
     return 0.53 * (u < 0.65 ? ease(u / 0.65) : 1 - ease((u - 0.65) / 0.35))
   }
@@ -164,6 +218,8 @@ export class Arena {
   enter(mode) {
     this.wallContact = 0
     this.overheadContact = false
+    // Preserve the amount of hover at the moment landing or return starts.
+    this.hoverExit = this.mode === 'flight' ? ease(Math.min(1, this.age / 0.6)) : 0
     this.mode = mode
     this.age = 0
     this.vx = this.vy = 0
@@ -187,29 +243,21 @@ export class Arena {
     return this.y - floorAt(this.x, this.y)
   }
   // Look ahead during knee compression, before the hands can touch the lip.
-  ledgeAhead(lookAhead = 0) {
+  ledgeAhead() {
     for (const p of solids) {
       const edge = this.dir > 0 ? p.left : p.right
       const gap = (edge - this.x) * this.dir
-      const rise = p.top - this.peak
-      if (gap < walkRadius - 0.001 || gap > 2.12 + lookAhead || rise < 1 || rise > 8.65) continue
+      const rise = p.top - this.y
+      if (gap < -0.55 || gap > 3.15 || rise < 1 || rise > 8.65) continue
       if (clear(edge, 3.9, p.top, p.top + walkHeight)) return { edge, top: p.top }
     }
     return null
   }
-  get nearLedge() {
-    return (
-      this.mode === 'walker' &&
-      this.grounded &&
-      solids.some((p) => {
-        const rise = p.top - this.y
-        const gap = this.dir > 0 ? p.left - this.x : this.x - p.right
-        return rise > 0 && rise < 8.7 && gap > 0 && gap < 3.5
-      })
-    )
-  }
   get altitude() {
     return Math.max(0, this.y - this.ground)
+  }
+  get nearLedge() {
+    return this.mode === 'walker' && this.grounded && !!this.ledgeAhead()
   }
   // One-shot actions are delivered on keydown, never polled from held keys.
   action(key, dx = 0) {
@@ -218,6 +266,12 @@ export class Arena {
       Object.assign(this, new Arena(), { wind, response })
       return
     }
+    if (this.alignment) return
+    if (
+      ((key === 'KeyT' && this.mode === 'walker') || (key === 'KeyL' && this.mode === 'parked')) &&
+      this.fuel <= 0
+    )
+      return this.hint('Fuel empty · refueling')
     if (key === 'KeyK' && this.canKneel) {
       this.kneeling = !this.kneeling
       return
@@ -230,13 +284,33 @@ export class Arena {
     if (this.mode === 'walker' && key === 'Space' && this.grounded && !this.windup) {
       // Commit once, including the short interval when both boots still touch the floor.
       this.peak = this.y
+      this.initialDip = this.landingDip + (this.rebound ? this.gait.dip : 0)
       this.takeoffVX = this.rebound ? 0 : this.vx
       if (this.rebound) this.gait = new Gait()
       this.rebound = null
       this.reachTime = 0
+      this.assisted = false
+      const moving = Math.abs(this.takeoffVX) > 0.45 || this.gait.stride > 0.1
+      // Aim the short two-foot plant near maximum compression.
+      this.jumpStep = moving
+        ? { lead: -this.gait.side, run: this.gait.run, anchor: this.x + this.takeoffVX * 0.145 }
+        : null
+      this.releaseOffset = 0
+      this.grab = moving ? null : this.ledgeAhead()
+      if (this.grab) {
+        this.takeoffVX = 0
+        const target = this.grab.edge - this.dir * 1.75
+        const distance = Math.abs(target - this.x)
+        if (distance > 0.12) {
+          this.initialDip = 0
+          this.alignment = { start: this.x, target, time: 0, duration: 0.16 + distance / 4 }
+          this.gait = new Gait()
+          this.vx = 0
+          return
+        }
+      }
       this.windup = 0.00001
       this.jumpDirection(dx)
-      this.aimForLedge(0)
       this.recover = 0
     }
     if (this.mode === 'walker' && key === 'KeyT') {
@@ -252,6 +326,9 @@ export class Arena {
       this.rebound = null
       this.blockedDir = 0
       this.airFacing = null
+      this.jumpStep = null
+      this.assisted = false
+      this.jet = false
       this.enter('launch')
       this.gait = new Gait()
       this.grounded = false
@@ -362,6 +439,19 @@ export class Arena {
     const dx = input.dx || 0,
       dy = input.dy || 0
     this.gear = approach(this.gear, Number(this.down), dt * 1.65)
+    const helicopter = ['flight', 'landing', 'takeoff'].includes(this.mode)
+    const thrust = this.mode === 'walker' && !this.grounded && input.space
+    this.jet = !!thrust && this.fuel > 0
+    const rate = helicopter
+      ? -1 / 3
+      : this.jet
+        ? -1
+        : thrust || ['launch', 'return', 'broken'].includes(this.mode)
+          ? 0
+          : 0.25
+    this.fuel = clamp(this.fuel + rate * dt, 0, 15)
+    if (this.fuel < 1e-9) this.fuel = 0
+    if (this.mode === 'flight' && !this.fuel) this.action('KeyT')
     switch (this.mode) {
       case 'walker':
         this.walk(dt, dx, input.run)
@@ -454,6 +544,27 @@ export class Arena {
   }
   walk(dt, dx, run) {
     if (this.grounded) {
+      // Take two small steps to put the shoulders within reach of the lip.
+      if (this.alignment) {
+        const a = this.alignment
+        const u = Math.min(1, (a.time += dt) / a.duration)
+        this.x = a.start + (a.target - a.start) * ease(u)
+        const g = this.gait
+        g.phase = u
+        g.side = u < 0.5 ? 1 : -1
+        g.progress = (u * 2) % 1
+        g.stride = Math.sin(Math.PI * u) * 0.8
+        const step = Math.sin(2 * Math.PI * u) * 0.38 * Math.sign(a.target - a.start) * this.dir
+        g.feet = { 1: -step, [-1]: step }
+        if (u === 1) {
+          this.alignment = null
+          this.gait = new Gait()
+          this.initialDip = this.landingDip
+          this.recover = 0
+          this.windup = 0.00001
+        }
+        return
+      }
       if (this.airFacing !== null) {
         this.turnInAir(dt, 0)
         return
@@ -481,6 +592,7 @@ export class Arena {
         ? this.gait.pivot(dt, run, this.response)
         : this.gait.advance(dt, target, this.response)
       this.vx = ((turning ? -this.dir : this.dir) * distance) / dt
+      if (this.windup && !turning && this.jumpStep?.anchor !== undefined) this.vx = this.takeoffVX
       if (turning && this.gait.state !== 'turning') this.dir *= -1
       const speed = Math.abs(this.vx)
       const hit = this.horizontal(dt, walkRadius, this.y, this.y + walkHeight)
@@ -498,18 +610,25 @@ export class Arena {
           }
           return
         }
+        if (this.jumpStep?.anchor !== undefined) this.jumpStep.anchor = this.x
         this.takeoffVX = 0
       }
       if (this.windup && this.gait.state !== 'turning') {
-        this.aimForLedge(dt)
+        // Retire the stride animation only. Translation continues through the crouch.
+        if (this.jumpStep && this.windup < plantTime && this.windup + dt >= plantTime) {
+          this.gait = new Gait()
+        }
         this.windup += dt
-        if (this.windup >= 0.22) {
+        // Push off early if the last step reaches the end of the deck.
+        if (this.windup >= 0.22 || this.y > this.ground + 0.001) {
+          this.releaseOffset = this.plantOffset
           this.windup = 0
           this.jumping = true
           this.grounded = false
           this.peak = this.y
           this.vx = this.takeoffVX
-          this.vy = 13.3
+          this.airTime = 0
+          this.vy = this.grab ? Math.sqrt(48 * (this.grab.top - this.y - 3.55)) : 13.3
           this.gait = new Gait()
         }
       }
@@ -519,10 +638,10 @@ export class Arena {
         this.gait.pivot(dt, run, this.response)
         if (this.gait.state !== 'turning') this.dir *= -1
       } else {
-        this.turnInAir(dt, dx)
+        if (!this.grab) this.turnInAir(dt, dx)
         if (this.gait.stride) this.gait.advance(dt, this.gait.run > 0.5 ? 2 : 1, this.response)
       }
-      this.horizontal(dt, walkRadius, this.y, this.y + (this.jumping ? 6.5 : walkHeight))
+      this.horizontal(dt, walkRadius, this.y, this.y + (this.grab ? 6.5 : walkHeight))
     }
     const floor = this.ground
     if (this.grounded && this.y > floor + 0.001) {
@@ -533,10 +652,18 @@ export class Arena {
       this.jumping = false
     }
     if (this.grounded) return
-    this.vy -= 24 * dt
+    this.airTime += dt
+    if (this.jet) {
+      this.assisted = true
+      if (this.grab) {
+        this.grab = null
+        this.reachTime = 0
+      }
+      this.vy = approach(this.vy, 9, dt * 32)
+    } else this.vy -= 24 * dt
     // Only an upward crossing can hit an underside. During a walk-off
     // the boots pass below the deck while the torso is still beside it.
-    const headroom = this.jumping ? 6.5 : walkHeight
+    const headroom = this.grab ? 6.5 : walkHeight
     const previousHead = this.y + headroom
     this.y += this.vy * dt
     if (this.vy > 0) {
@@ -554,7 +681,12 @@ export class Arena {
       this.contactDip = this.landingDip
       this.grounded = true
       this.jumping = false
-      const drop = Math.max(this.peak - floor, this.dropHeight || 0)
+      // Braking with the pack reduces the effective fall distance.
+      const drop = this.assisted
+        ? this.vy ** 2 / 48
+        : Math.max(this.peak - floor, this.dropHeight || 0)
+      this.assisted = false
+      this.jet = false
       this.dropHeight = 0
       this.impact = 0.2 + 0.52 * Math.sqrt(Math.min(1, drop / fatalHeight))
       this.recover = 0.44
@@ -571,15 +703,9 @@ export class Arena {
       }
       return
     }
-    if (!this.jumping) return
-    this.aimForLedge(dt)
-    if (!this.grab || this.gripBlend < 1) return
-    // Grab as soon as the raised hands can reach, without waiting for the
-    // jump to crest and the walker to drop back past the platform.
-    const gap = Math.abs(this.grab.edge - this.x)
-    if (gap > 2.12) return
-    const height = this.grab.top - this.y
-    if (height > 3.91 + Math.sqrt(Math.max(0, 2.18 ** 2 - (gap - 0.04) ** 2))) return
+    if (!this.jumping || !this.grab) return
+    if (this.vy < 5) this.reachTime = Math.min(0.18, this.reachTime + dt)
+    if (this.vy > 0 || this.gripBlend < 1) return
     this.startX = this.x
     this.startY = this.y
     this.base = this.grab.top
