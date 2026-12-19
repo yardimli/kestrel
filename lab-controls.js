@@ -1,7 +1,30 @@
-import { coastDistance, defaults, tuning, landingLimits, shafts, onStation, gust } from './lab-balance.js'
-import { flightGroups } from './flight-settings.js'
+import { coastDistance, defaults, tuning, landingLimits } from './lab-balance.js'
+import { controlHelp, flightGroups } from './flight-settings.js'
 import { preferences } from './lab-presets.js'
-import { halfSpan } from './lab-layout.js'
+
+// Render between the last two fixed ticks. Keep the physics state untouched
+// so collision checks, controls and weapon timing still run at 120 Hz.
+export function flightView() {
+  let previous = null
+  const pose = { mode: 'flight' }
+  const fields = ['x', 'y', 'vx', 'tilt', 'heading']
+  return {
+    capture(sim) {
+      if (sim.mode !== 'flight') {
+        previous = null
+        return
+      }
+      previous ??= {}
+      for (const key of fields) previous[key] = sim[key]
+    },
+    sample(sim, alpha, ground) {
+      if (!previous || sim.mode !== 'flight') return sim
+      for (const key of fields) pose[key] = previous[key] + (sim[key] - previous[key]) * alpha
+      pose.altitude = Math.max(0, pose.y - ground)
+      return pose
+    },
+  }
+}
 
 // Yaw and zoom share the same horizontal dead zone in both directions.
 function flightFraction(vx) {
@@ -18,10 +41,46 @@ export function manualScale(sim) {
   return sim.mode === 'flight' ? 1 + flightFraction(sim.vx) * tuning.zoom / 100 : 1
 }
 
-export function autoDistance(framing, sim) {
-  if (!sim || !['parked', 'takeoff', 'flight', 'landing'].includes(sim.mode)) return framing * 4.7
+function landingScale(sim) {
+  return sim?.mode === 'landing' || sim?.mode === 'parked' ? 100 / tuning.landingZoom : 1
+}
+
+const helicopterView = sim => ['parked', 'takeoff', 'flight', 'landing'].includes(sim?.mode)
+
+export function autoDistance(framing, sim, scale = landingScale(sim)) {
+  if (!helicopterView(sim)) return framing * 4.7
   const travel = sim.mode === 'flight' ? flightFraction(sim.vx || 0) : 0
-  return framing * tuning.baseZoom / 100 * (2.25 + 1.28 * flightHeight(sim) + 1.6 * travel * tuning.zoom / 100)
+  return framing * tuning.baseZoom / 100 * (2.25 * scale + 1.28 * flightHeight(sim) + 1.6 * travel * tuning.zoom / 100)
+}
+
+// Time the pad zoom independently so altitude and speed keep their usual damping.
+// Store distances in framing units so a resize preserves the transition.
+export function automaticCamera() {
+  let base, offset, start, target, progress
+  return (framing, sim, dt) => {
+    const normal = autoDistance(1, sim, 1)
+    const next = 2.25 * tuning.baseZoom / 100 * (landingScale(sim) - 1)
+    if (dt === undefined || base === undefined) {
+      base = normal
+      offset = start = target = next
+      progress = 1
+    } else {
+      // Transforming uses the normal walker camera from the current view.
+      if (!helicopterView(sim)) {
+        base += offset
+        offset = start = target = 0
+      }
+      if (target !== next) {
+        start = offset
+        target = next
+        progress = 0
+      }
+      progress = tuning.zoomTime ? Math.min(1, progress + dt / tuning.zoomTime) : 1
+      offset = start + (target - start) * progress ** 2 * (3 - 2 * progress)
+      base += (normal - base) * (1 - Math.exp(-2.25 * dt))
+    }
+    return framing * (base + offset)
+  }
 }
 
 // Pull back over the first few rotor spans, then hold the high flight view.
@@ -42,7 +101,7 @@ export function labControls(orbit, resetView) {
     )
   document.body.insertAdjacentHTML(
     'beforeend',
-    '<div id="jetMeter"><span>Jet heat</span><meter min="0" max="1" value="0"></meter><b>Ready</b></div>' +
+    '<div id="jetMeter" hidden><span>Jet heat</span><meter min="0" max="1" value="0"></meter><b>Ready</b></div>' +
       '<dialog id="tuning"><form method="dialog"><h2>Lab balance</h2><button>Resume</button></form><section></section><button id="restore">Restore defaults</button></dialog>',
   )
   const fireButton = $('autoFire')
@@ -77,6 +136,11 @@ export function labControls(orbit, resetView) {
   $('managePresets').onclick = () => {
     $('managePresets').blur()
     dialog.showModal()
+  }
+  function describe(input, key, initial) {
+    const help = controlHelp[key] + ' Default ' + initial + '.'
+    input.closest('label').title = help
+    input.setAttribute('aria-description', help)
   }
   function group(title) {
     const details = document.createElement('details')
@@ -136,10 +200,11 @@ export function labControls(orbit, resetView) {
       input.setAttribute('aria-label', text)
       input.oninput = () => {
         tuning[key] = input.valueAsNumber
-        const value = key === 'recenterMs' && !tuning[key] ? 'Hold' : input.value + unit
+        const value = input.value + unit
         label.querySelector('output').value = value
         input.setAttribute('aria-valuetext', value)
       }
+      describe(input, key, initial + unit)
       section.append(label)
       input.oninput()
       register(input, initial)
@@ -148,14 +213,17 @@ export function labControls(orbit, resetView) {
   const moved = document.querySelector('footer .settings')
   group('World & audio').append(moved)
   sections['Rotor & wind'].append($('wind').closest('label'))
-  for (const input of [...moved.querySelectorAll('input'), $('wind')]) register(input, input.defaultValue)
+  for (const input of [...moved.querySelectorAll('input'), $('wind')]) {
+    describe(input, input.id, input.closest('label').querySelector('output').defaultValue)
+    register(input, input.defaultValue)
+  }
   // Both controls edit the same multiplier, including Restore defaults.
   const enemy = document.createElement('label')
-  enemy.title = 'How close enemies need to be to pursue and fire. Default 100%.'
   enemy.innerHTML = 'Enemy range <output id="enemyRangeOut" for="enemyRange"></output>' +
     '<input id="enemyRange" aria-label="Enemy range" type="range" min="50" max="150" step="5">'
   moved.append(enemy)
   const slider = $('enemyRange')
+  describe(slider, 'enemyRange', '100%')
   slider.onpointerup = () => slider.blur()
   const settings = [
     ['burn', 'Jet burn · s', 1.8, 4, 0.1],
@@ -176,6 +244,7 @@ export function labControls(orbit, resetView) {
     const input = row.querySelector('input')
     Object.assign(input, { id: 'balance-' + key, min, max, step, value: tuning[key] })
     input.oninput = () => (row.querySelector('output').value = tuning[key] = Number(input.value))
+    describe(input, key, defaults[key])
     if (key === 'detection') {
       const update = input.oninput
       input.oninput = () => {
@@ -213,9 +282,6 @@ export function labControls(orbit, resetView) {
     document.body.classList.toggle('manual', orbit.enabled)
     if (!orbit.enabled) resetView()
   }
-  const attitude = document.createElement('div')
-  attitude.id = 'attitude'
-  document.body.append(attitude)
   const jet = $('jetMeter')
   const status = jet.querySelector('b')
   const meter = jet.querySelector('meter')
@@ -224,19 +290,8 @@ export function labControls(orbit, resetView) {
     get autoFire() { return autoFire },
     update(sim) {
       report(sim)
-      attitude.hidden = sim.mode !== 'flight'
-      jet.style.display = attitude.hidden ? '' : 'none'
-      if (!attitude.hidden) {
-        const bank = (sim.bank * 180) / Math.PI
-        attitude.classList.toggle('banked', Math.abs(sim.bank) > landingLimits.bank)
-        attitude.textContent =
-          (bank ? (bank < 0 ? '◀ ' : '▶ ') + Math.abs(bank).toFixed(1) + '°' : 'LEVEL') +
-          (sim.gear === 1 ? '   •   GEAR DOWN' : sim.down ? '   •   DEPLOYING' : '') +
-          '   /   ' +
-          (sim.vy > 0 ? '+' : '') +
-          sim.vy.toFixed(1) +
-          ' m/s'
-      }
+      jet.hidden = sim.mode !== 'walker' && sim.mode !== 'climb'
+      if (jet.hidden) return
       meter.value = sim.heat
       jet.classList.toggle('locked', sim.hot)
       status.textContent = sim.hot
@@ -246,25 +301,6 @@ export function labControls(orbit, resetView) {
           : sim.charging
             ? 'Charging'
             : Math.round(sim.heat * 100) + '%'
-      if (sim.mode === 'flight' && sim.vy < 0 && sim.altitude <= tuning.gearHeight) {
-        if (sim.vy < -landingLimits.sink) return '← + → Lift  ·  Reduce descent to ' + tuning.safeSink + ' m/s'
-        if (Math.abs(sim.vx) > landingLimits.slide) return 'Brake  ·  Reduce sideways speed to ' + tuning.safeSlide + ' m/s'
-        if (Math.abs(sim.bank) > landingLimits.bank) return 'Release steering to level before landing'
-        if (sim.gear < 1) return 'Hold altitude  ·  Wait for gear down'
-      }
-      const x = sim.x + halfSpan
-      const shaft = shafts.find((s) => Math.abs(s - x) < 21)
-      if (x > 676 && x < 716 && sim.y < 14 && sim.physics.gateHP > 0)
-        return 'Bulkhead  ·  Hold Space to breach'
-      if (shaft && sim.y < 18.9) {
-        if (sim.mode === 'flight') return 'Walker shaft  ·  T to transform'
-        if (Math.abs(x - shaft) < 1.85)
-          return 'Hold ← + → to lift  ·  Release ← above the rim'
-        if (sim.grounded) return 'Stand under the yellow arrows  ·  Jump ↑'
-      }
-      if (gust(sim)) return 'Headwind  ·  Walk or fly above the fans'
-      if (onStation(sim)) return 'Charging pad  ·  +24% energy / s'
-      return ''
     },
   }
 }

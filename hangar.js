@@ -1,5 +1,5 @@
 import { animatedCounter, stageHud } from './stage-hud.js'
-import { labControls,autoDistance,flightHeight,flightYaw,manualScale } from './lab-controls.js'
+import { labControls,automaticCamera,flightView,flightHeight,flightYaw,manualScale } from './lab-controls.js'
 import {lab} from './lab-layout.js'
 import { tuning } from './lab-balance.js'
 import * as T from 'three'
@@ -11,6 +11,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { build, flightTiming } from './model.js'
 import { returnRotor } from './rotor.js'
+import { flightInput } from './flight-input.js'
 import { hangarAudio } from './hangar-audio.js'
 import { createExhaust, thrust } from './exhaust.js'
 import { drawHangar, width, roof } from './map.js'
@@ -146,7 +147,12 @@ const movementKeys = new Map([
   ['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown'],
 ])
 const pressed = new Map()
+const flightKeys = flightInput()
+function horizontalAxis() {
+  return Number(held.has('ArrowRight')) - Number(held.has('ArrowLeft'))
+}
 function clearKeys() {
+  flightKeys.release(0)
   pressed.clear()
   held.clear()
 }
@@ -204,7 +210,7 @@ function command(code) {
   if (!weapons && code === 'KeyL' && sim.mode === 'flight' && (!sim.down || sim.gear < 1))
     return sim.hint('Deploy gear with D before landing')
   const before = sim.mode
-  sim.action(code, Number(held.has('ArrowRight')) - Number(held.has('ArrowLeft')))
+  sim.action(code, horizontalAxis())
   if (before !== sim.mode && sim.mode === 'return') {
     if (sim.parkedReturn) {
       // Brake forward into a folding position without reversing the blades.
@@ -266,8 +272,9 @@ window.addEventListener('keydown', (e) => {
     if (code === 'ArrowLeft' || code === 'ArrowRight') {
       const dir = code === 'ArrowLeft' ? -1 : 1
       if (lab) {
-        const lifting = held.has('ArrowLeft') && held.has('ArrowRight')
-        sim.flightPress(lifting ? 0 : dir, e.timeStamp)
+        const climbBank = flightKeys.press(dir, e.timeStamp, sim.mode === 'flight', sim.bank)
+        if (climbBank !== undefined) sim.bank = climbBank
+        sim.flightPress(horizontalAxis(), e.timeStamp)
       }
       sim.jumpDirection(dir)
       if (
@@ -292,6 +299,8 @@ window.addEventListener('keyup', (e) => {
   pressed.delete(e.code)
   for (const action of pressed.values()) if (action === code) return
   held.delete(code)
+  if (lab && (code === 'ArrowLeft' || code === 'ArrowRight'))
+    flightKeys.release(horizontalAxis())
 })
 window.addEventListener('blur', () => {
   if (lab) sim.flightPress(0)
@@ -336,23 +345,26 @@ const controlsLab = lab ? labControls(orbit,resetView) : null
 const wideView = 1.32
 let framing = 0
 let manualPullback = 1
+const cameraDistance = automaticCamera()
+const flightPose = flightView()
+const tick = 1 / 120
 function viewMargin(distance) {
   const halfHeight = distance * Math.tan(T.MathUtils.degToRad(camera.fov / 2))
   return Math.min(roof / 2, halfHeight * 0.62)
 }
 // Leave a thin strip of boundary wall visible in the automatic wide shot.
-function followX(x, distance) {
+function followX(x, distance, vx = sim.vx) {
   const halfView = distance * Math.tan(T.MathUtils.degToRad(camera.fov / 2)) * camera.aspect
   if (lab && !orbit.enabled && ['parked', 'takeoff', 'flight', 'landing'].includes(sim.mode)) {
     // Leave space ahead without pinning the aircraft to the map edge.
-    return clamp(x + clamp(sim.vx / tuning.speed, -1, 1) * tuning.ahead, -width + 14, width - 14)
+    return clamp(x + clamp(vx / tuning.speed, -1, 1) * tuning.ahead, -width + 14, width - 14)
   }
   const pad = lab && !orbit.enabled ? clamp(halfView - 1.5, 4, width) : 4
-  return clamp(x + sim.vx * 0.29, -width + pad, width - pad)
+  return clamp(x + vx * 0.29, -width + pad, width - pad)
 }
 function resetView() {
   manualPullback = 1
-  const distance = lab ? autoDistance(framing, sim) : 2 * wideView * framing
+  const distance = lab ? cameraDistance(framing, sim) : 2 * wideView * framing
   if (lab && !orbit.enabled) camX = followX(sim.x, distance)
   const margin = viewMargin(distance)
   if (lab && sim.mode === 'parked') camY = sim.y
@@ -474,7 +486,10 @@ let previousMode = sim.mode,
   handoff = null
 let wobblePhase = 0
 function animate(dt, input) {
-  const { mode, x, y, age, gait } = sim
+  const ground = sim.ground
+  const view = lab ? flightPose.sample(sim, remainder / tick, ground) : sim
+  const { x, y } = view
+  const { mode, age, gait } = sim
   if (mode === 'launch' && previousMode === 'walker') {
     handoff = {
       blend: model.captureWalker(sim.base),
@@ -577,14 +592,14 @@ function animate(dt, input) {
     progress = 1
     model.pose(1, sim.gear, false, 1, 0)
     root.position.y = y
-    pitch = sim.tilt
+    pitch = view.tilt
     angle = (angle + dt * sim.rpm) % (2 * Math.PI)
     tail = (tail + dt * sim.rpm) % (2 * Math.PI)
   }
   root.position.x = x + (motion?.offset ?? 0)
   root.rotation.order = 'YXZ'
   // Turn through the front-facing pose as the boots exchange support.
-  root.rotation.y = mode === 'walker' || mode === 'broken' ? sim.walkerYaw : sim.heading
+  root.rotation.y = mode === 'walker' || mode === 'broken' ? sim.walkerYaw : view.heading
   root.rotation.z += pitch
   const lean = sim.walkerLean
   if (lean) root.rotateOnWorldAxis(hinge, -lean)
@@ -636,28 +651,27 @@ function animate(dt, input) {
   exhaust(jetProgress, back, time, dt, sim.jet, lean)
   sound.update(sim, sim.jet ? 1.55 : thrust(jetProgress, back), time, slow)
   collapseEffects(motion)
-  const ground = sim.ground
+  const altitude = Math.max(0, y - ground)
   shadow.position.set(root.position.x, ground + 0.025, 0)
-  shadow.scale.set(1.55 + sim.altitude * 0.13, 0.88 + sim.altitude * 0.12, 1)
-  shadow.material.opacity = root.visible ? 0.42 / (1 + sim.altitude) : 0
+  shadow.scale.set(1.55 + altitude * 0.13, 0.88 + altitude * 0.12, 1)
+  shadow.material.opacity = root.visible ? 0.42 / (1 + altitude) : 0
   // Track the character while leaving room to see the next landing.
 
   // Move the focus toward the hips as the camera closes in, leaving
   // space below the boots for the controls. Ignore the bob of each step.
   if(lab && !orbit.enabled){
-    const target=autoDistance(framing, sim)
-    const distance=T.MathUtils.damp(orbit.getDistance(),target,2.25,dt)
+    const distance = cameraDistance(framing, view, dt)
     // Swing behind the direction of travel, keeping gameplay on the XY plane.
     const yaw = T.MathUtils.damp(orbit.getAzimuthalAngle(),
-      mode === 'flight' ? flightYaw(sim.vx) : 0, 3, dt)
+      mode === 'flight' ? flightYaw(view.vx) : 0, 3, dt)
     const pitch = T.MathUtils.damp(Math.PI / 2 - orbit.getPolarAngle(),
-      tuning.pitch * Math.PI / 180 + 0.12 * flightHeight(sim), 2.4, dt)
+      tuning.pitch * Math.PI / 180 + 0.12 * flightHeight(view), 2.4, dt)
     camera.position.set(Math.sin(yaw), Math.tan(pitch), Math.cos(yaw)).setLength(distance).add(orbit.target)
-    manualPullback = manualScale(sim)
+    manualPullback = manualScale(view)
   } else if (lab) {
     // Multiply the user's own wheel distance by the speed change only.
     const base = orbit.getDistance() / manualPullback
-    const scale = manualScale(sim)
+    const scale = manualScale(view)
     manualPullback = T.MathUtils.damp(manualPullback, scale, 3.6, dt)
     const distance = clamp(base * manualPullback, orbit.minDistance, orbit.maxDistance)
     camera.position.sub(orbit.target).setLength(distance).add(orbit.target)
@@ -679,10 +693,10 @@ function animate(dt, input) {
   const margin = viewMargin(orbit.getDistance())
   const flying = lab && !orbit.enabled && mode === 'flight'
   // Frame the landing area below the aircraft as it gains altitude.
-  const aimY = flying ? targetY - 0.13 * orbit.getDistance() * flightHeight(sim) : targetY
+  const aimY = flying ? targetY - 0.13 * orbit.getDistance() * flightHeight(view) : targetY
   const follow = 1000 / Math.max(1, tuning.follow)
   camY = T.MathUtils.damp(camY, clamp(aimY, margin, roof - margin), flying ? follow * 1.125 : 9, dt)
-  camX = T.MathUtils.damp(camX, followX(x, orbit.getDistance()), flying ? follow : 6, dt)
+  camX = T.MathUtils.damp(camX, followX(x, orbit.getDistance(), view.vx), flying ? follow : 6, dt)
   // Offset camera and target together so shake never accumulates in the follow position.
   const shake = flying ? sim.damageTime * tuning.shake / 100 : 0
   const viewX = camX + shake * Math.sin(time * 64)
@@ -707,7 +721,7 @@ function warning(label, percent) {
 }
 let lastMode = ''
 function hud() {
-  const { mode, gear, altitude, health } = sim
+  const { mode, gear, health } = sim
   $('kneel').disabled = !sim.canKneel
   $('kneel').setAttribute('aria-pressed', String(sim.kneeling))
   $('kneelLabel').textContent = sim.kneeling ? 'Stand' : 'Kneel'
@@ -740,28 +754,33 @@ function hud() {
     $('fill').style.width = health + '%'
     warning($('hp'), health)
   }
-  $('alt').textContent = (mode === 'flight' ? sim.dropDistance : altitude).toFixed(1) + ' m'
+  const heightText = (mode === 'flight' ? sim.dropDistance : sim.altitude).toFixed(1) + ' m'
+  if ($('alt').textContent !== heightText) $('alt').textContent = heightText
+  if (lab) {
+    stage.update(sim)
+    controlsLab.update(sim)
+    return
+  }
   let hint = ''
   const drop = sim.dropDistance
-  if (!lab && mode === 'flight')
+  if (mode === 'flight')
     hint =
       drop > safeHeight
         ? 'High drop  /  ' + (drop >= fatalHeight ? 'Fatal' : 'Impact damage')
         : gear === 1
           ? 'Gear down   ·   L to land'
           : weapons ? 'L   /   Auto-deploy gear and land' : 'Gear up   ·   D to deploy'
-  if (lab && mode === 'flight') hint = sim.bank
-    ? 'Release steering to level before landing'
-    : '← + → Climb   ·   Triple-tap ← or → to turn'
-  if (sim.jet) hint = sim.launchBrake ? 'Braking for transformation' : lab ? '← / → Steer   ·   ← + → Climb' : '← / →   Steer jetpack'
+  if (sim.jet) hint = sim.launchBrake ? 'Braking for transformation' : '← / →   Steer jetpack'
   if (sim.nearLedge) hint = 'Stop and tap ↑ to climb'
-  if (!lab && mode === 'return' && !sim.fuel) hint = 'Fuel empty · returning to walker'
-  if (mode === 'parked') hint = lab ? '← / → Take off   ·   T Stand up' : 'L   /   Take off'
+  if (mode === 'return' && !sim.fuel) hint = 'Fuel empty · returning to walker'
+  if (mode === 'parked') hint = 'L   /   Take off'
   $('message').classList.toggle('above', mode === 'walker' && sim.noticeTime > 0)
-  const route=stage?.update(sim)
-  const guidance = controlsLab?.update(sim)
-  const routeHint = mode === 'parked' ? hint : guidance || route
-  $('message').textContent = sim.noticeTime > 0 ? sim.notice : routeHint || hint
+  $('message').textContent = sim.noticeTime > 0 ? sim.notice : hint
+}
+// Prepare shaders and canvas textures before new scenery scrolls into view.
+if (lab) {
+  await renderer.compileAsync(scene, camera)
+  labView.initTextures(renderer)
 }
 let last = performance.now(),
   remainder = 0
@@ -769,6 +788,7 @@ renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)) * (slow ? 0.25 : 1)
   last = now
   if(controlsLab?.paused){
+    stage.frame()
     clearKeys()
     stepPress=null
     weapons?.clearTriggers()
@@ -776,6 +796,7 @@ renderer.setAnimationLoop((now) => {
     return
   }
   if(stage?.dialog.open) {
+    stage.frame()
     for(const [id,update] of Object.entries(countersAnimated))update(Number($(id).dataset.total),now)
     return
   }
@@ -792,17 +813,24 @@ renderer.setAnimationLoop((now) => {
   const input = { ...keys, step: !!stepPress }
   range?.setView(camera)
   remainder += dt
-  while (remainder >= 1 / 120) {
+  while (remainder >= tick) {
     const before = sim.mode
     Object.assign(input, keys, { step: false })
-    if (lab && before === 'flight' && held.has('ArrowDown')) input.dy = -1
+    if (lab && before === 'flight') {
+      if (input.dy && flightKeys.steering) {
+        input.dx = flightKeys.steering
+        input.dy = 0
+      }
+      if (held.has('ArrowDown')) input.dy = -1
+    }
     groundInput(input)
-    labView?.step(sim,1/120)
-    range.before(1 / 120, sim)
-    sim.step(1 / 120, input)
-    weapons?.step(1 / 120)
-    range?.after(1 / 120, sim)
-    supplies?.step(1 / 120,sim)
+    labView?.step(sim, tick)
+    range.before(tick, sim)
+    if (lab && remainder < 2 * tick) flightPose.capture(sim)
+    sim.step(tick, input)
+    weapons?.step(tick)
+    range?.after(tick, sim)
+    supplies?.step(tick, sim)
     if(stage?.reached(sim)) {
       remainder = 0
       clearKeys()
@@ -814,7 +842,7 @@ renderer.setAnimationLoop((now) => {
       brake = returnRotor(angle, flightTiming)
       entryAngle = tail
     }
-    remainder -= 1 / 120
+    remainder -= tick
   }
   animate(dt, input)
   if(stage?.dialog.open)sound.reset()
@@ -837,4 +865,5 @@ renderer.setAnimationLoop((now) => {
   if (outlines.visible) drawColliders()
   labView?.update(orbit.target, time, orbit.getDistance(), sim,rapier)
   renderer.render(scene, camera)
+  stage?.frame(now)
 })

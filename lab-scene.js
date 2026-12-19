@@ -405,7 +405,10 @@ export function createLab(scene, key, rim) {
     }
   // Backlit transit signs are behind the play plane. The threshold marks
   // the same x coordinate that triggers completion in the HUD.
-  function sign(text, x, y, color, w) {
+  const signMaterials = new Map()
+  function signMaterial(text, color) {
+    const id = text + color
+    if (signMaterials.has(id)) return signMaterials.get(id)
     const canvas = document.createElement('canvas')
     canvas.width = 512
     canvas.height = 96
@@ -420,12 +423,17 @@ export function createLab(scene, key, rim) {
     c.fillText(text, 256, 71, 455)
     const map = new T.CanvasTexture(canvas)
     map.colorSpace = T.SRGBColorSpace
+    const material = new T.MeshBasicMaterial({ map, toneMapped: false })
+    signMaterials.set(id, material)
+    return material
+  }
+  function sign(text, x, y, color, w) {
     const plate = new T.Mesh(new T.BoxGeometry(w, (w * 96) / 512, 0.18), [
       dark,
       dark,
       dark,
       dark,
-      new T.MeshBasicMaterial({ map, toneMapped: false }),
+      signMaterial(text, color),
       dark,
     ])
     plate.position.set(x, y, -2.9)
@@ -515,6 +523,11 @@ export function createLab(scene, key, rim) {
   }
   return {
     armor,
+    initTextures(renderer) {
+      renderer.initTexture(disc)
+      for (const material of deckMaterials.values()) renderer.initTexture(material.map)
+      for (const material of signMaterials.values()) renderer.initTexture(material.map)
+    },
     step: gear.step,
     reset: gear.reset,
     update(focus, time, distance, sim, physics) {

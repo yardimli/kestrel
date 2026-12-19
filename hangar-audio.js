@@ -10,14 +10,45 @@ export function hangarAudio(model, slider, output, armed = false) {
   const voices = new Map()
   let context, master
   const key = 'kestrel.hangar.volume'
+  const muteKey = 'kestrel.hangar.lab.muted'
+  const mute = lab ? document.createElement('button') : null
+  let previousVolume = slider.defaultValue
+  if (mute) {
+    mute.id = 'mute'
+    mute.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="currentColor" d="M2 9h4l6-5v16l-6-5H2z"/>
+      <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path class="waves" d="M15 8q4 4 0 8M18 5q7 7 0 14"/>
+        <path class="cross" d="m16 9 6 6m0-6-6 6"/>
+      </g></svg>`
+    document.querySelector('header .sector').before(mute)
+    mute.onclick = () => {
+      slider.value = Number(slider.value) ? 0 : previousVolume
+      // Notify the lab slider snapshot too, so it cannot restore a stale volume.
+      slider.dispatchEvent(new Event('input', { bubbles: true }))
+      mute.blur()
+    }
+  }
   try {
-    slider.value = localStorage.getItem(key) ?? slider.value
+    slider.value = localStorage.getItem(key) ?? slider.defaultValue
+    if (mute) {
+      // Older lab sessions stored mute as zero volume.
+      previousVolume = Number(slider.value) ? slider.value :
+        localStorage.getItem(key + '.previousVolume') ?? previousVolume
+      if (localStorage.getItem(muteKey) === 'true') slider.value = 0
+    }
   } catch {
     // Private browsing can disable storage.
   }
 
   function volume() {
     const level = Number(slider.value)
+    if (level) previousVolume = slider.value
+    if (mute) {
+      mute.title = level ? 'Mute audio' : 'Unmute audio'
+      mute.setAttribute('aria-label', mute.title)
+      mute.classList.toggle('muted', !level)
+    }
     output.value = level + '%'
     master?.gain.setTargetAtTime((level / 100) ** 1.6, context.currentTime, 0.015)
   }
@@ -25,7 +56,9 @@ export function hangarAudio(model, slider, output, armed = false) {
   slider.oninput = () => {
     volume()
     try {
-      localStorage.setItem(key, slider.value)
+      const muted = mute && !Number(slider.value)
+      if (mute) localStorage.setItem(muteKey, String(muted))
+      localStorage.setItem(key, muted ? previousVolume : slider.value)
     } catch {
       // Keep the setting for this page only.
     }
@@ -47,8 +80,9 @@ export function hangarAudio(model, slider, output, armed = false) {
     if (!context) {
       context = new AudioContext()
       master = context.createGain()
+      // Start at the saved level before the first sound can play.
+      master.gain.value = (Number(slider.value) / 100) ** 1.6
       master.connect(context.destination)
-      volume()
       for (const file of pending) file.then(async entry => {
         if (!entry) return
         const [name, data] = entry

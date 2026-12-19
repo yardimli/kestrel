@@ -23,6 +23,34 @@ header {
   padding: 0 2vw 8px;
   background: linear-gradient(#040b1bfb, #08182acc 76%, transparent);
 }
+#mute {
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid #91c8e659;
+  border-radius: 5px;
+  color: var(--tint);
+}
+#fps {
+  margin-left: calc(8px - 2vw);
+  flex: 0 0 9ch;
+  pointer-events: auto;
+  cursor: help;
+  white-space: nowrap;
+  color: var(--tint);
+  font: 500 12px 'IBM Plex Mono', monospace;
+}
+@media (max-width: 1200px) {
+  header .sector { margin-left: -1vw; padding-left: 1vw; }
+}
+@media (max-width: 850px) {
+  #fps { font-size: 10px; }
+}
+#mute:hover, #mute:focus-visible { border-color: currentColor; }
+#mute.muted { color: var(--flare); }
+#mute.muted .waves, #mute:not(.muted) .cross { display: none; }
 header .brand b,
 header .sector strong,
 .actions b,
@@ -279,6 +307,7 @@ footer { min-height: 0; }
 body:not(.manual) #arena{cursor:default}
 #autoFire[aria-pressed=true], #mouse[aria-pressed=true]{color:#071424;background:var(--tint)}
 #jetMeter{position:absolute;top:112px;right:2vw;display:flex;align-items:center;gap:10px;background:var(--panel);padding:6px 12px;font:500 11px 'IBM Plex Mono';text-transform:uppercase;pointer-events:none}
+#jetMeter[hidden]{display:none}
 #jetMeter meter{width:104px;accent-color:var(--flare)}
 #jetMeter b{color:var(--tint);min-width:4ch}
 #jetMeter.locked b{color:#ff564b}
@@ -294,21 +323,7 @@ body:not(.manual) #arena{cursor:default}
 @media(max-width:800px){#jetMeter{top:147px}.actions button{font-size:10px}}
 @media(max-width:535px){#tuning section{grid-template-columns:1fr}}
 
-#attitude {
-  position: absolute;
-  top: 112px;
-  right: 2%;
-  padding: 6px 12px;
-  background: #07152ee6;
-  color: #69ffca;
-  font: bold 13px monospace;
-  pointer-events: none;
-}
-#attitude.banked { color: #ffbd56; }
-
-@media(max-width:1220px){#attitude{top:152px}}
 @media (max-width: 690px) {
-  #jetMeter, #attitude { top: 147px; }
   #message, #message.above {
     left: auto;
     right: 2vw;

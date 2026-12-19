@@ -43,8 +43,8 @@ export function preferences() {
   }
   function apply(values) {
     if (!values || typeof values !== 'object' || Array.isArray(values)) throw Error('Expected a settings object.')
-    // Older presets had a second helicopter multiplier. Keep their world gravity.
-    const entries = Object.entries(values).filter(([id]) => id !== 'gravityPct')
+    // Ignore retired controls in older saved and imported presets.
+    const entries = Object.entries(values).filter(([id]) => id !== 'gravityPct' && id !== 'recenterMs')
     if (!entries.length) throw Error('No settings in this file.')
     for (const [id, value] of entries) {
       const input = sliders.get(id)?.input

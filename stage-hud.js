@@ -33,7 +33,35 @@ export function animatedCounter(el) {
   }
 }
 
+// Count rendered frames in real time, independent of the physics and slow-motion clocks.
+export function frameRate(el) {
+  let start, last, frames = 0, longest = 0
+  return now => {
+    if (now == null || start == null) {
+      start = last = now
+      frames = longest = 0
+      return
+    }
+    longest = Math.max(longest, now - last)
+    last = now
+    frames++
+    const elapsed = now - start
+    if (elapsed < 500) return
+    const label = (frames * 1000 / elapsed).toFixed(1) + ' FPS'
+    if (el.textContent !== label) el.textContent = label
+    el.title = `Frame intervals · Average ${(elapsed / frames).toFixed(1)} ms · Longest ${longest.toFixed(1)} ms`
+    start = now
+    frames = longest = 0
+  }
+}
+
 export function stageHud() {
+  const fps = document.createElement('span')
+  fps.id = 'fps'
+  fps.textContent = '— FPS'
+  document.getElementById('mute').after(fps)
+  const frame = frameRate(fps)
+  document.addEventListener('visibilitychange', () => frame())
   const map = document.createElement('canvas')
   map.id = 'route'
   map.setAttribute(
@@ -56,6 +84,7 @@ export function stageHud() {
   document.body.append(dialog)
   return {
     dialog,
+    frame,
     update(sim) {
       c.clearRect(-width, 0, width * 2, roof)
       c.fillStyle = '#54728d'
@@ -74,19 +103,6 @@ export function stageHud() {
       c.beginPath()
       c.ellipse(sim.x, sim.collisionBox.y, 8, 4, 0, 0, Math.PI * 2)
       c.fill()
-      const gate = passages.find(
-        (p) =>
-          sim.x >= p.left - 15 &&
-          sim.x <= p.right + 5 &&
-          Math.abs(sim.collisionBox.y - p.y - passageHeight / 2) < 7,
-      )
-      if (gate)
-        return sim.mode === 'flight'
-          ? 'Live floor   ·   Hold ← or → to keep altitude'
-          : 'Live floor   ·   Fly or use jetpack'
-      if (sim.x < -width + 29) return 'Stage 01   ·   Reach the green exit →'
-      if (sim.x > exit.x - 14) return 'Exit →'
-      return ''
     },
     reached(sim) {
       return sim.health > 0 && sim.x >= exit.x - 1 && Math.abs(sim.collisionBox.y - exit.y) < 5
