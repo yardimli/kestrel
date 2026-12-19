@@ -139,6 +139,17 @@ shadow.rotation.x = -Math.PI / 2
 scene.add(shadow)
 
 // Resolve key presses once. The held set drives continuous movement only.
+// Keep physical keys separate from actions so releasing A while ← is
+// still held neither stops movement nor counts as another steering tap.
+const movementKeys = new Map([
+  ['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight'],
+  ['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown'],
+])
+const pressed = new Map()
+function clearKeys() {
+  pressed.clear()
+  held.clear()
+}
 const controls = [
   'ArrowLeft',
   'ArrowRight',
@@ -221,7 +232,7 @@ function command(code) {
     rewards?.reset()
     sparks.reset()
     sound.reset()
-    held.clear()
+    clearKeys()
     $('over').close()
     stage?.dialog.close()
     camX = sim.x
@@ -242,15 +253,18 @@ for (const button of document.querySelectorAll('.actions button'))
 window.addEventListener('keydown', (e) => {
   if (e.target === rigSelector || controlsLab?.paused) return
   if(lab && e.ctrlKey && ['KeyT','KeyR','KeyK'].includes(e.code))e.preventDefault()
-  if (!controls.includes(e.code) || e.metaKey || e.altKey) return
+  const code = lab ? movementKeys.get(e.code) ?? e.code : e.code
+  if (!controls.includes(code) || e.metaKey || e.altKey) return
   if (!lab && e.ctrlKey && (!weapons || (!e.code.startsWith('Control') && e.code !== 'Space' && !e.code.startsWith('Arrow')))) return
   if (e.code === 'Space' && e.target.closest('button')) return
   if (e.target.type === 'range' && e.code.startsWith('Arrow')) return
   e.preventDefault()
   if (!e.repeat) {
-    held.add(e.code)
-    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
-      const dir = e.code === 'ArrowLeft' ? -1 : 1
+    pressed.set(e.code, code)
+    if (held.has(code)) return
+    held.add(code)
+    if (code === 'ArrowLeft' || code === 'ArrowRight') {
+      const dir = code === 'ArrowLeft' ? -1 : 1
       if (lab) {
         const lifting = held.has('ArrowLeft') && held.has('ArrowRight')
         sim.flightPress(lifting ? 0 : dir, e.timeStamp)
@@ -268,14 +282,20 @@ window.addEventListener('keydown', (e) => {
         stepPress = { dir, started: false, time: performance.now() }
     }
     const lift = lab && sim.mode === 'parked' &&
-      (e.code === 'ArrowLeft' || e.code === 'ArrowRight')
-    command(lift ? 'Lift' : e.code)
+      (code === 'ArrowLeft' || code === 'ArrowRight')
+    command(lift ? 'Lift' : code)
   }
 })
-window.addEventListener('keyup', (e) => held.delete(e.code))
+window.addEventListener('keyup', (e) => {
+  const code = pressed.get(e.code)
+  if (!code) return
+  pressed.delete(e.code)
+  for (const action of pressed.values()) if (action === code) return
+  held.delete(code)
+})
 window.addEventListener('blur', () => {
   if (lab) sim.flightPress(0)
-  held.clear()
+  clearKeys()
   weapons?.clearTriggers()
   stepPress = null
 })
@@ -702,16 +722,17 @@ function hud() {
     const walking = ['walker', 'climb', 'launch', 'broken'].includes(mode)
     $('mode').textContent = mode
     $('move').textContent = walking ? 'Tap step / hold run' : lab ? 'Move + hold altitude' : 'Fly'
+    if (lab) $('move').insertAdjacentHTML('afterbegin', '/ <kbd>A</kbd><kbd>D</kbd> ')
     if (weapons) {
       $('fire').textContent = walking ? 'Arm guns' : 'Twin guns'
       $('missiles').hidden = walking && !lab
       if(lab)$('missiles').innerHTML='<kbd>Ctrl</kbd>'+(walking?'Shield':'Missiles')
     }
     $('extra').innerHTML = walking
-      ? lab ? '<kbd>Shift</kbd> Walk <kbd>↑</kbd> Jump <kbd>←</kbd> + <kbd>→</kbd> Jets'
+      ? lab ? '<kbd>Shift</kbd> Walk <kbd>↑ / W</kbd> Jump <kbd>←+→ / A+D</kbd> Jets'
         : '<kbd>Shift</kbd> Walk &nbsp; <kbd>↑</kbd> Jump / hold for jets'
-      : lab && mode === 'parked' ? '<kbd>←</kbd> / <kbd>→</kbd> Take off'
-      : lab ? '<kbd>←</kbd> + <kbd>→</kbd> Lift <kbd>↓</kbd> Dive' : '<kbd>↑</kbd><kbd>↓</kbd> Altitude'
+      : lab && mode === 'parked' ? '<kbd>← / A</kbd> or <kbd>→ / D</kbd> Take off'
+      : lab ? '<kbd>←+→ / A+D</kbd> Lift <kbd>↓ / S</kbd> Dive' : '<kbd>↑</kbd><kbd>↓</kbd> Altitude'
     if (!lab) $('land').textContent = mode === 'parked' ? 'Take off' : 'Land'
   }
   if ($('hp').textContent !== health + '%') {
@@ -748,7 +769,7 @@ renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)) * (slow ? 0.25 : 1)
   last = now
   if(controlsLab?.paused){
-    held.clear()
+    clearKeys()
     stepPress=null
     weapons?.clearTriggers()
     sound.reset()
@@ -784,7 +805,7 @@ renderer.setAnimationLoop((now) => {
     supplies?.step(1 / 120,sim)
     if(stage?.reached(sim)) {
       remainder = 0
-      held.clear()
+      clearKeys()
       weapons.clearTriggers()
       stage.win(supplies,range)
       break

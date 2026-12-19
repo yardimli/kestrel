@@ -6,6 +6,8 @@ All four labs use the same collision layout and enemy placements so that you can
 
 ## Flying the route
 
+**WASD** mirrors the arrow keys in every lab. Use A and D to steer or move, W to jump as a walker, and S to dive in flight. Hold A+D for lift or jetpack thrust. Triple-tap A or D to turn the helicopter. You can mix arrows and letters.
+
 **Auto fire** starts on. Helicopter guns fire at visible enemies within the forward targeting arc and gun range, with a clear line of sight. Toggle it in the top bar. Automatic guns reach 30 m and guided missiles seek the nearest visible enemy within 40 m. Only automatic missiles have a three-second cooldown. Hold Space for manual guns or tap Ctrl once per manual missile. Both manual weapons reach 30 m.
 
 - Each run starts parked with wheels down and rotors idling. Press either horizontal arrow to rise about 10.24 m above the parked position, limited by overhead clearance, or **T** to stand up. A drop from takeoff height can damage the helicopter.
