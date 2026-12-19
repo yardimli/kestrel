@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { durations } from './animations/catalog.js'
 import { loadMotion } from './motion.js'
+import { loadMixamo, mixamoOptions } from './mixamo-lab.js'
 import { build } from './model.js'
 
 const $ = (s) => document.querySelector(s)
@@ -50,6 +51,13 @@ async function start() {
   } = await loadMotion(rig, articulated, stage)
   const limit = T.MathUtils.clamp
   const clip = $('#clip')
+  const library = $('#library')
+  const mixClip = $('#mixClip')
+  const options = mixamoOptions(mixClip)
+  const labels = $('.labels')
+  const defaultLabels = [...labels.children]
+  let preview = null
+  const isMixamo = () => library.value === 'mixamo'
   let climbTravel
   const climbName = 'ClimbLedge_RM'
   // Use the file's clip names as the inventory. Keep new or unfamiliar
@@ -138,13 +146,49 @@ async function start() {
     activeName = null
     mixer.stopAllAction()
     clear()
-    showClimbTravel = clip.value === climbName
+    preview?.dispose()
+    preview = null
+    const mix = isMixamo()
+    mixClip.hidden = !mix
+    clip.hidden = $('#rig').hidden = mix
+    stage.visible = !mix
+    grid.position.set(0, 0, 0)
+    labels.replaceChildren(...defaultLabels)
+    labels.style.gridTemplateColumns = ''
+    $('#seek').disabled = $('#play').disabled = $('#speed').disabled = false
+    showClimbTravel = !mix && clip.value === climbName
     resize()
-    sequenceMode = clip.value === 'sequence'
+    sequenceMode = !mix && clip.value === 'sequence'
     $('#steps').hidden = !sequenceMode
     elapsed = 0
     duration = sequenceMode ? total : durations[clip.value]
     track = null
+    if (!mix) return
+    const choice = options[mixClip.value]
+    const id = requestId
+    waiting = true
+    root.visible = articulated.root.visible = false
+    labels.replaceChildren()
+    $('#seek').disabled = true
+    $('#seek').value = 0
+    $('output').textContent = ''
+    status.textContent = 'Loading ' + choice.name
+    renderer.render(scene, camera)
+    loadMixamo(choice).then(result => {
+      if (id !== requestId) return result.dispose()
+      preview = result
+      preview.mount(scene, labels)
+      duration = preview.duration
+      $('#seek').disabled = $('#play').disabled = $('#speed').disabled = !duration
+      status.textContent = preview.status
+      waiting = false
+    }).catch(error => {
+      if (id !== requestId) return
+      console.error(error)
+      status.textContent = 'Load failed · press Play to retry'
+      waiting = false
+      play(false)
+    })
   }
   // Freeze the playhead on a cache miss. An old download may fill the
   // cache, but cannot change playback after another selection or seek.
@@ -254,10 +298,11 @@ async function start() {
     return current.label === 'Jump' ? 1.12 * 4 * u * (1 - u) : 0
   }
   clip.value = 'sequence'
-  clip.onchange = select
+  library.onchange = mixClip.onchange = clip.onchange = select
   select()
   function play(on) {
-    if (on && waiting) {
+    if (on && isMixamo() && !preview && !waiting) select()
+    if (on && waiting && !isMixamo()) {
       waiting = false
       requestId++
     }
@@ -269,7 +314,7 @@ async function start() {
     play(false)
     requestId++
     waiting = false
-    status.textContent = inventory
+    status.textContent = preview?.status ?? inventory
     elapsed = (e.target.value / 1000) * duration
   }
 
@@ -280,11 +325,23 @@ async function start() {
       last = now
       return
     }
-    if (!sequenceMode && !ready([clip.value])) return
-    if (playing)
+    if (isMixamo() && !preview) return
+    if (!preview && !sequenceMode && !ready([clip.value])) return
+    if (playing && duration)
       elapsed =
         (elapsed + limit((now - last) / 1000, 0, 0.1) * Number($('#speed').value)) % duration
     last = now
+    if (preview) {
+      preview.frame(elapsed, T.MathUtils.degToRad(Number($('#view').value)), -camera.left / 2, grid)
+    } else if (!renderQuaternius()) return
+    $('#seek').value = duration ? (1000 * elapsed) / duration : 0
+    $('output').textContent = duration
+      ? elapsed.toFixed(2) + ' / ' + duration.toFixed(2) + ' s'
+      : 'Reference poses'
+    renderer.render(scene, camera)
+  }
+
+  function renderQuaternius() {
     const lift = sequenceMode ? sequenceFrame() : singleFrame()
     if (lift === null) return
     const useNew = $('#rig').value === 'new'
@@ -299,9 +356,7 @@ async function start() {
     const yaw = T.MathUtils.degToRad(Number($('#view').value))
     active.root.rotation.y = yaw
     stage.rotation.y = Math.PI / 2 + yaw
-    $('#seek').value = (1000 * elapsed) / duration
-    $('output').textContent = elapsed.toFixed(2) + ' / ' + duration.toFixed(2) + ' s'
-    renderer.render(scene, camera)
+    return true
   }
   frame(last)
 }

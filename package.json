@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build --base ./",
-    "test": "node --test model.test.js arena.test.js",
+    "test": "node --test model.test.js arena.test.js training.test.js stage.test.js",
     "test:apache": "node apache.test.js",
     "test:hangar": "node hangar.apache.test.js"
   },

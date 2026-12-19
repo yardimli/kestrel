@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Kestrel 07 · Helios · Graphics lab</title>
+    <link rel="stylesheet" href="./hangar.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "@dimforge/rapier2d-compat": "./node_modules/@dimforge/rapier2d-compat/dist/rapier.mjs",
+          "three": "./node_modules/three/build/three.module.js",
+          "three/addons/": "./node_modules/three/examples/jsm/"
+        }
+      }
+    </script>
+    <link rel="stylesheet" href="./lab.css" />
+  </head>
+  <body data-lab="4">
+    <canvas
+      title="Enable Mouse camera to orbit and zoom"
+      id="arena"
+      aria-label="Side-scrolling hangar"
+    ></canvas>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 46 36" width="44">
+          <path fill="#ff6326" d="M0 3h46L34 12H8zm10 12h23l-9 8h-8zm8 11h10l-6 8z" /></svg
+        >KESTREL <b>07</b>
+      </div>
+      <div class="sector">HELIOS <strong>04</strong><small>SECTOR TRIAL</small></div>
+      <div id="telemetry"><i></i><strong id="mode">Walker</strong><span id="alt"></span></div>
+      <div class="health fuel">
+        Energy <strong id="fuel">100%</strong>
+        <div class="bar"><div id="tank"></div></div>
+      </div>
+      <div class="health">
+        Structural integrity <strong id="hp">100%</strong>
+        <div class="bar"><div id="fill"></div></div>
+      </div>
+    </header>
+    <div class="actions">
+      <nav class="labnav" aria-label="Environment">
+        <a href="./hangar-lab-1.html" title="Skyborne">01</a
+        ><a href="./hangar-lab-2.html" title="Abyssal">02</a
+        ><a href="./hangar-lab-3.html" title="Nightfall">03</a
+        ><a href="./hangar-lab-4.html" aria-current="page" title="Helios">04</a>
+      </nav>
+      <button id="slow" aria-pressed="false"><span>Slow motion</span> <b>¼×</b></button>
+      <button id="kneel" aria-pressed="false" aria-keyshortcuts="K">
+        <kbd>K</kbd> <span id="kneelLabel">Kneel</span>
+      </button>
+      <span id="physics">Rapier 2D</span>
+      <button id="colliders" aria-pressed="false">Colliders</button>
+    </div>
+    <div id="rewards" aria-hidden="true"></div>
+    <div id="tally">
+      <span>Score <strong id="score">0</strong></span>
+      <span>Coins <strong id="coins">0</strong></span>
+      <span>Kills <strong id="kills">0</strong></span>
+      <span>Bullets <strong id="bullets">500</strong></span>
+      <span>Missiles <strong id="missilesLeft">50</strong></span>
+    </div>
+    <div id="message" role="status"></div>
+    <footer>
+      <div class="keys">
+        <div><kbd>←</kbd><kbd>→</kbd><span id="move">Run</span></div>
+        <div id="extra"></div>
+        <div><kbd>Space</kbd><span id="fire">Arm guns</span></div>
+        <div id="missiles" hidden><kbd>Ctrl</kbd>Missiles</div>
+        <div><kbd>T</kbd>Transform</div>
+      </div>
+      <div class="settings">
+        <label>
+          Volume <output id="volumeOut">60%</output>
+          <input id="volume" aria-label="Volume" type="range" min="0" max="100" value="60" />
+        </label>
+        <label
+          >Wind <output id="windOut">Calm</output
+          ><input id="wind" type="range" min="-6" max="6" step=".5" value="0"
+        /></label>
+        <label
+          >Gait response <output id="gaitOut">1.0×</output
+          ><input id="gait" type="range" min=".6" max="2" step=".1" value="1"
+        /></label>
+        <label title="Gravity in metres per second squared. Default 24.">
+          Gravity <output id="gravityOut">24 m/s²</output>
+          <input id="gravity" type="range" min="12" max="36" step="1" value="24" />
+        </label>
+        <label title="Surface grip and walker braking. Default 1.00.">
+          Friction <output id="frictionOut">1.00</output>
+          <input id="friction" type="range" min=".2" max="2" step=".05" value="1" />
+        </label>
+      </div>
+    </footer>
+    <dialog id="over">
+      <small>Structural integrity / 0%</small>
+      <h1>Hull failure</h1>
+      <p>Final score <strong id="finalScore">0</strong></p>
+      <button id="again">Restart trial &nbsp; [R]</button>
+    </dialog>
+    <script type="module" src="./hangar.js"></script>
+  </body>
+</html>

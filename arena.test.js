@@ -1,4 +1,5 @@
 import { after, test as run } from 'node:test'
+import { createWeapons } from './weapons.js'
 import { Box3, Scene, Vector3 } from 'three'
 import { build } from './model.js'
 import assert from 'node:assert/strict'
@@ -7,11 +8,9 @@ import { width, roof } from './map.js'
 import RAPIER from '@dimforge/rapier2d-compat'
 import { createRapierWorld } from './rapier-world.js'
 
-// Run identical gameplay scenarios against both collision backends.
 const rapier = await createRapierWorld()
 after(() => rapier.free())
 function test(name, scenario) {
-  run('Classic: ' + name, () => scenario(undefined))
   run('Rapier: ' + name, () => scenario(rapier))
 }
 
@@ -53,6 +52,34 @@ run('Rapier world updates gravity, contact friction and the player hull', () => 
   assert.ok(Math.abs(rapier.hull.halfExtents().x - 4.22) < 0.001)
 })
 
+run('Rapier integrates the jump, external impulses and gravity exactly once per tick', () => {
+  const a = new Arena(rapier)
+  const { player, world } = rapier
+  assert.ok(player.isDynamic())
+  a.action('ArrowUp')
+  tick(a, 0.35)
+  assert.ok(a.vy > 0)
+  const start = player.linvel()
+  player.applyImpulse({ x: 3 * player.mass(), y: 2 * player.mass() }, true)
+  const before = world.step
+  let steps = 0
+  world.step = function (...args) {
+    steps++
+    return before.apply(this, args)
+  }
+  try {
+    tick(a, 0.1)
+    assert.equal(steps, 12)
+    assert.equal(player.gravityScale(), 1)
+    assert.ok(Math.abs(a.vy - (start.y + 2 - a.gravity * 0.1)) < tolerance)
+    assert.ok(Math.abs(a.vx - 3) < tolerance)
+    assert.equal(a.y, player.translation().y)
+    assert.equal(a.x, player.translation().x)
+  } finally {
+    world.step = before
+  }
+})
+
 run('native contact friction slows a sliding dynamic body on the hangar floor', () => {
   const { world } = rapier
   function slide(friction) {
@@ -72,6 +99,9 @@ run('native contact friction slows a sliding dynamic body on the hangar floor', 
   assert.ok(slide(0.2) > slide(2) + 1)
 })
 
+// Rapier uses float32 for world coordinates and velocities. Allow less
+// than a millimetre of accumulated drift across multi-step comparisons.
+const tolerance = 0.0005
 const tick = (a, seconds, dx = 0, dy = 0, run = false) => {
   for (let i = 0; i < Math.round(120 * seconds); i++) a.step(1 / 120, { dx, dy, run })
 }
@@ -159,7 +189,7 @@ test('ground launch crests, falls through assembly and catches above each deck',
     const speed = a.vy
     tick(a, 0.4)
     assert.ok(a.vy < 0 && a.rpm === 0)
-    assert.ok(Math.abs(a.vy - (speed * 2 - 24 * 0.2) / 2) < 1e-6)
+    assert.ok(Math.abs(a.vy - (speed * 2 - 24 * 0.2) / 2) < tolerance)
     tick(a, 0.4)
     assert.ok(a.rpm > 0 && a.vy < 0 && a.y < peak - 1)
     const falling = a.vy
@@ -173,11 +203,97 @@ test('ground launch crests, falls through assembly and catches above each deck',
     assert.ok(a.y < catchHeight)
     tick(a, 0.7)
     assert.equal(a.health, 100)
-    assert.ok(Math.abs(a.y - floor - 4.45) < 1e-6)
+    assert.ok(Math.abs(a.y - floor - 4.45) < tolerance)
   }
 })
 
-test('air launch preserves jetpack ascent and falling velocity until rotor catch', (physics) => {
+test('planned takeoffs clear the runway and decks at both gravity limits', (physics) => {
+  for (const gravity of [12, 36]) {
+    for (const [x, y] of [[0, 0], [40, 6.5], [220, 47]]) {
+      const a = new Arena(physics)
+      Object.assign(a, { x, y, gravity })
+      a.action('KeyT')
+      tick(a, 3.6)
+      assert.equal(a.mode, 'flight')
+      assert.equal(a.health, 100)
+      assert.ok(Math.abs(a.y - y - 4.45) < tolerance)
+    }
+  }
+})
+
+test('only walker-to-flight requires a ten percent reserve', (physics) => {
+  for (const grounded of [true, false]) {
+    const a = new Arena(physics)
+    Object.assign(a, { grounded, y: grounded ? 0 : 32, vy: grounded ? 0 : -12, fuel: 1.499 })
+    a.action('KeyT')
+    assert.equal(a.mode, 'walker')
+    assert.equal(a.launchBrake, null)
+    assert.match(a.notice, /10%/)
+    a.fuel = 1.5
+    a.action('KeyT')
+    if (!grounded) {
+      assert.ok(a.jet && a.launchBrake)
+      for (let i = 0; i < 60 && a.launchBrake; i++) {
+        assert.ok(a.jet && a.mode === 'walker')
+        const speed = a.vy
+        tick(a, 1 / 120)
+        assert.ok(a.vy >= speed && a.vy <= 0)
+      }
+      assert.equal(a.vy, 0)
+      assert.ok(!a.jet && a.fuel < 1.5)
+      tick(a, 1 / 120)
+      assert.ok(a.vy < 0 && a.vy > -0.1)
+    }
+    assert.equal(a.mode, 'launch')
+    tick(a, 3)
+    assert.equal(a.mode, 'flight')
+    a.fuel = 0
+    a.action('KeyT')
+    assert.equal(a.mode, 'return')
+  }
+})
+
+test('a mid-fold hit bounces clear and damages the hull just once', (physics) => {
+  const a = new Arena(physics)
+  const hits = []
+  Object.assign(a, { grounded: false, x: -40, y: 10.5, vy: -6, onImpact: hit => hits.push(hit) })
+  a.action('KeyT')
+  for (let i = 0; i < 360 && !hits.length; i++) tick(a, 1 / 120)
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0].y, 6.5)
+  assert.ok(a.launchProgress > 0.6 && a.launchProgress < 1 && a.vy > 0)
+  const contact = a.y
+  tick(a, 0.2)
+  assert.ok(a.y > contact + 0.6)
+  tick(a, 2)
+  assert.equal(hits.length, 1)
+  assert.ok(a.mode === 'flight' && a.health < 100)
+})
+
+run('Rapier sweeps the rotor span during braking, assembly and rebound', () => {
+  const a = new Arena(rapier)
+  Object.assign(a, { grounded: false, x: 40, y: 10.5, vy: -6 })
+  const cast = rapier.world.castShape
+  let casts = 0
+  rapier.world.castShape = function (...args) {
+    if (args[2].y < 0) casts++
+    return cast.apply(this, args)
+  }
+  try {
+    a.action('KeyT')
+    for (let i = 0; i < 480 && a.mode !== 'flight'; i++) {
+      const before = casts
+      tick(a, 1 / 120)
+      assert.ok(casts > before)
+      assert.ok(Math.abs(rapier.hull.translation().y - a.collisionBox.y) < 1e-4)
+    }
+    assert.ok(a.launchHit && a.mode === 'flight')
+  } finally {
+    rapier.world.castShape = cast
+  }
+})
+
+test('air launch brakes a fall and preserves an existing jetpack ascent', (physics) => {
   for (const velocity of [9, -8]) {
     const a = new Arena(physics)
     Object.assign(a, { grounded: false, jet: velocity > 0, y: 34, vy: velocity })
@@ -277,9 +393,9 @@ test('flight reaches 20 m/s in one second then glides twice the former distance'
   for (const dir of [-1, 1]) {
     const a = fly(physics)
     tick(a, 0.5, dir)
-    assert.ok(Math.abs(a.vx - dir * 10) < 1e-6)
+    assert.ok(Math.abs(a.vx - dir * 10) < tolerance)
     tick(a, 0.5, dir)
-    assert.ok(Math.abs(a.vx - dir * 20) < 1e-6)
+    assert.ok(Math.abs(a.vx - dir * 20) < tolerance)
     const start = a.x
     tick(a, 86 / 120)
     assert.equal(a.vx, 0)
@@ -315,10 +431,10 @@ test('climb and descent coast to hover in 0.7 seconds', (physics) => {
     const a = fly(physics)
     a.y = 25
     tick(a, 0.6, 0, dir)
-    assert.equal(a.vy, dir * 11.1)
+    assert.ok(Math.abs(a.vy - dir * 11.1) < tolerance)
     const start = a.y
     tick(a, 0.35)
-    assert.ok(Math.abs(a.vy - dir * 5.55) < 1e-6)
+    assert.ok(Math.abs(a.vy - dir * 5.55) < tolerance)
     tick(a, 0.35)
     assert.ok(Math.abs(a.vy) < 1e-6)
     assert.ok(Math.abs((a.y - start) * dir - 3.885) < 0.05)
@@ -373,11 +489,12 @@ test('deck underside stops both rotor and walker', (physics) => {
 test('landing locks gear and transformation through rotor stop and restart', (physics) => {
   const a = fly(physics)
   a.action('KeyL')
-  assert.equal(a.mode, 'flight')
-  a.action('KeyD')
-  tick(a, 1)
-  a.action('KeyL')
+  assert.equal(a.mode, 'landing')
+  assert.ok(a.down)
+  tick(a, 0.3)
+  assert.ok(a.gear > 0 && a.gear < 1)
   tick(a, 4)
+  assert.equal(a.gear, 1)
   assert.equal(a.mode, 'parked')
   assert.equal(a.rpm, 0)
   a.action('KeyD')
@@ -389,6 +506,90 @@ test('landing locks gear and transformation through rotor stop and restart', (ph
   assert.equal(a.mode, 'flight')
   assert.equal(a.rpm, 20)
 })
+test('forearm guns follow the walker in both directions and close after a burst', (physics) => {
+  const scene = new Scene()
+  const rig = build(scene, () => {}, true)
+  const weapons = createWeapons(scene, rig, physics, { burst() {} })
+  const held = new Set(['Space'])
+  for (const dir of [1, -1]) {
+    const walkerYaw = dir === 1 ? 0 : Math.PI
+    const pilot = { mode: 'walker', walkerYaw }
+    function pose(keys, dt) {
+      rig.pose(0, 0)
+      rig.root.rotation.y = walkerYaw
+      weapons.update(pilot, keys, dt)
+    }
+    pose(held, 0.1)
+    for (const j of rig.joints)
+      assert.ok(j.armLight.parent.position.y > 0.15)
+    pose(held, 0.24)
+    for(const j of rig.joints){
+      assert.ok(j.arm.getObjectByName('walker-sleeve').visible)
+      assert.ok(Math.abs(j.arm.getObjectByName('muzzle-sleeve').position.x-.74)<.001)
+    }
+    const shots = scene.children.filter(o => o.name === 'round')
+    assert.equal(shots.length, 2)
+    for (const shot of shots) assert.ok(dir * (shot.position.x - rig.root.position.x) > 2.5)
+    pose(new Set(), 0.6)
+    assert.ok(rig.joints.every(j => j.arm.getObjectByName('telescoping-gun').visible))
+    pose(new Set(), 0.8)
+    assert.ok(rig.joints.every(j => !j.arm.getObjectByName('telescoping-gun').visible))
+    weapons.reset()
+  }
+})
+
+test('a tapped salvo launches two level rounds and a falling missile, then stows', (physics) => {
+  const sim = new Arena(physics)
+  const scene = new Scene()
+  const rig = build(scene, () => {}, true)
+  rig.pose(1, 0)
+  // Keep the wall inside the finite gun range.
+  rig.root.position.set(4, 5, 0)
+  const impacts = []
+  const weapons = createWeapons(scene, rig, physics, { burst: hit => impacts.push(hit) })
+  const pilot = { mode: 'flight', heading: 0 }
+  const held = new Set()
+  const count = physics.world.bodies.len()
+  function advance(n) {
+    for (let i = 0; i < n; i++) {
+      sim.step(1 / 120)
+      weapons.step(1 / 120)
+      weapons.update(pilot, held, 1 / 120)
+    }
+  }
+  weapons.press('Space', 'flight')
+  weapons.press('ControlRight', 'flight')
+  advance(50)
+  for(const j of rig.joints){
+    assert.equal(j.arm.getObjectByName('walker-sleeve').visible,false)
+    assert.ok(Math.abs(j.arm.getObjectByName('muzzle-sleeve').position.x-.38)<.02)
+  }
+  assert.equal(physics.world.bodies.len(), count + 3)
+  const rounds = scene.children.filter(m => m.name === 'round' || m.name === 'missile')
+  assert.ok(rounds[0].position.z * rounds[1].position.z < 0)
+  const rocket = rounds[2]
+  const y = rocket.position.y
+  advance(10)
+  const drop = y - rocket.position.y
+  advance(10)
+  assert.ok(drop > 0 && y - rocket.position.y > 2 * drop)
+  advance(60)
+  assert.equal(impacts.length, 3)
+  assert.equal(impacts.filter(hit => Math.abs(hit.x - 28) < 0.001 && hit.nx < 0).length, 2)
+  assert.ok(impacts.some(hit => Math.abs(hit.y) < 0.001 && hit.ny > 0))
+  assert.equal(physics.world.bodies.len(), count)
+  const pods = scene.getObjectByName('flight-weapons')
+  assert.ok(pods.visible)
+  advance(80)
+  assert.ok(pods.visible)
+  assert.ok(rig.joints.every(j => !j.arm.getObjectByName('telescoping-gun').visible))
+  held.add('Space')
+  advance(67)
+  assert.ok(physics.world.bodies.len() >= count + 4)
+  weapons.reset()
+  assert.equal(physics.world.bodies.len(), count)
+})
+
 test('safe, damaging, cumulative and fatal falls, followed by restart', (physics) => {
   const a = fly(physics)
   function drop(y) {
@@ -453,7 +654,7 @@ test('only runs longer than a second extend the full stopping distance by 30%', 
       tick(a, 1)
       assert.equal(a.gait.state, 'idle')
       const ratio = dir * (a.x - start) / ordinary
-      assert.ok(Math.abs(ratio - (ticks > 120 ? 1.3 : 1)) < 1e-6)
+      assert.ok(Math.abs(ratio - (ticks > 120 ? 1.3 : 1)) < tolerance)
     }
 })
 
@@ -474,7 +675,7 @@ test('support boot stays fixed through push-off, cruising and non-sliding brakin
         side = g.side
         anchor = boot.x
       }
-      assert.ok(Math.abs(boot.x - anchor) < 1e-5)
+      assert.ok(Math.abs(boot.x - anchor) < tolerance)
       assert.ok(Math.abs(boot.y - 0.28) < 1e-5)
       if (g.stride > 0.001 && g.progress < 0.99999) assert.ok(a.x > last)
     }
@@ -577,6 +778,38 @@ test('flight sparks fire once per impact, at the wall or ceiling beyond the buff
     assert.equal(a.health, 100)
   }
 })
+test('walker and post-transform drops play one cue matching actual damage', (physics) => {
+  for (const returning of [false, true]) {
+    for (const height of [5, 13, 19]) {
+      const a = returning ? fly(physics) : new Arena(physics)
+      const cues = []
+      a.onWalkerCue = name => cues.push(name)
+      a.y = a.peak = height
+      a.grounded = false
+      if (returning) a.action('KeyT')
+      tick(a, 4)
+      assert.equal(a.health < 100, height > safeHeight)
+      assert.deepEqual(cues, [height > safeHeight ? 'crash' : 'land'])
+    }
+  }
+})
+
+test('jump and climb cues follow push-off and grip without a false landing', (physics) => {
+  const a = new Arena(physics)
+  const cues = []
+  a.onWalkerCue = name => cues.push(name)
+  a.action('ArrowUp')
+  tick(a, 0.15)
+  assert.deepEqual(cues, [])
+  tick(a, 2)
+  assert.deepEqual(cues, ['jump', 'land'])
+  a.action('KeyR')
+  a.x = 26.25
+  a.action('ArrowUp')
+  tick(a, 3)
+  assert.deepEqual(cues, ['jump', 'land', 'jump', 'climb'])
+})
+
 test('walker sparks occur only at damaging touchdowns', (physics) => {
   const a = new Arena(physics),
     hits = []
@@ -608,7 +841,7 @@ test('helicopter heading, pitch and position stay continuous through both revers
         assert.ok(noseZ * dir < -0.99)
       }
       assert.ok(Math.abs(a.tilt - tilt) < 0.006)
-      assert.ok((a.x - x) * dir < 0 && Math.abs(a.x - x) <= 20 / 120 + 1e-7)
+      assert.ok((a.x - x) * dir < 0 && Math.abs(a.x - x) <= 20 / 120 + tolerance)
     }
     assert.equal(a.dir, -dir)
     assert.equal(a.turn, 0)
@@ -675,8 +908,8 @@ test('directional launch accepts either key order but arrows turn without changi
       const x = a.x
       const speed = order === 'vertical' ? 0 : dir * 3.3
       tick(a, 0.4, -dir, 0, true)
-      assert.ok(Math.abs(a.x - x - 0.4 * speed) < 1e-6)
-      assert.equal(a.vx, speed)
+      assert.ok(Math.abs(a.x - x - 0.4 * speed) < tolerance)
+      assert.equal(a.vx, Math.fround(speed))
       assert.equal(a.dir, -dir)
       assert.equal(Math.round(Math.cos(a.walkerYaw)), -dir)
     }
@@ -759,7 +992,7 @@ test('moving jump keeps every step of horizontal travel through the crouch and l
         for (let i = 1; i <= 42; i++) {
           tick(a, 1 / 120, held ? dir : 0, 0, run)
           assert.equal(a.vx, vx)
-          assert.ok(Math.abs(a.x - x - (vx * i) / 120) < 1e-6)
+          assert.ok(Math.abs(a.x - x - (vx * i) / 120) < tolerance)
         }
         assert.ok(a.jumping)
       }
@@ -830,17 +1063,44 @@ test('short approach step aligns a standing jump from either side of the ideal g
     assert.ok(a.startY > 15 - 3.8)
   }
 })
-test('jetpack restarts in air and runs for 15 seconds with a minute refill', (physics) => {
+test('air lean follows both directions and only jet power steers', (physics) => {
+  for (const dir of [-1, 1]) {
+    const a = new Arena(physics)
+    a.action('ArrowUp')
+    tick(a, 0.32)
+    tick(a, 0.16, dir)
+    assert.ok(a.walkerLean * dir > 0.3)
+    assert.equal(a.x, 0)
+    tick(a, 0.6, dir, 1)
+    assert.ok(a.jet && a.x * dir > 2 && a.vx === dir * 10)
+    tick(a, 0.5, 0, 1)
+    assert.equal(a.walkerLean, 0)
+    assert.equal(a.vx, 0)
+    tick(a, 0.4, -dir, 1)
+    assert.ok(a.walkerLean * dir < 0 && a.vx * dir < 0)
+    const speed = a.vx
+    tick(a, 0.18)
+    assert.equal(a.walkerLean, 0)
+    assert.equal(a.vx, speed)
+    a.fuel = 0
+    tick(a, 0.18, dir, 1)
+    assert.equal(a.vx, speed)
+    assert.ok(!a.jet)
+  }
+})
+
+test('jetpack restarts in air and runs for 5 seconds with a minute refill', (physics) => {
   const a = new Arena(physics)
   a.action('ArrowUp')
   tick(a, 0.95)
   assert.ok(a.vy < 0 && a.fuel === 15)
   const press = (n) => {
-    for (let i = 0; i < n * 120; i++) a.step(1 / 120, { dy: 1, dx: -1 })
+    for (let i = 0; i < n * 120; i++) a.step(1 / 120, { dy: 1 })
   }
   press(0.4)
   assert.ok(a.jet && a.vy > 0 && a.x === 0)
-  press(14.6)
+  assert.ok(Math.abs(a.fuel - 13.8) < 1e-7)
+  press(4.6)
   assert.equal(a.fuel, 0)
   press(0.1)
   assert.ok(!a.jet && a.fuel === 0)

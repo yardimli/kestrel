@@ -1,0 +1,321 @@
+body {
+  --tint: #81ebff;
+  --panel: #07142aeb;
+  --flare: #ffa048;
+}
+body[data-lab='2'] {
+  --tint: #4cfde1;
+  --panel: #04192bef;
+  --flare: #ffbd52;
+}
+body[data-lab='3'] {
+  --tint: #72bdff;
+  --panel: #080e22ed;
+  --flare: #ff6379;
+}
+body[data-lab='4'] {
+  --tint: #85f7ff;
+  --panel: #102341eb;
+  --flare: #ff718e;
+}
+header {
+  height: 76px;
+  padding: 0 2vw 8px;
+  background: linear-gradient(#040b1bfb, #08182acc 76%, transparent);
+}
+header .brand b,
+header .sector strong,
+.actions b,
+#fuel,
+#tally #bullets {
+  color: var(--flare);
+}
+header .brand path {
+  fill: var(--flare);
+}
+#telemetry i {
+  background: var(--tint);
+}
+#telemetry {
+  font-style: italic;
+}
+#tally,
+.actions {
+  top: 73px;
+}
+.actions {
+  left: 2vw;
+  gap: 5px;
+}
+#tally {
+  right: 2vw;
+  height: 34px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 14px 100%);
+  padding-left: 26px;
+  border-right-color: var(--flare);
+  background: var(--panel);
+}
+.actions button,
+.labnav {
+  background: var(--panel);
+  border: 0;
+  border-radius: 0;
+  height: 34px;
+  min-height: 34px;
+}
+.labnav {
+  display: flex;
+  padding: 3px;
+  gap: 2px;
+}
+.labnav a {
+  display: grid;
+  place-items: center;
+  text-decoration: none;
+  width: 32px;
+  color: #c5e0fb;
+  font: 500 13px 'IBM Plex Mono';
+}
+.labnav a[aria-current],
+.labnav a:hover {
+  color: #041529;
+  background: var(--tint);
+  font-weight: bold;
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+}
+.actions #physics {
+  display: none;
+}
+.bar {
+  mask: none;
+  transform: skewX(26deg);
+  background: #040b15;
+  outline: 1px solid #98b7d2;
+  padding: 2px;
+}
+#fill {
+  background: linear-gradient(90deg, #5cec92, #b8ff58);
+}
+#tank {
+  background: var(--tint);
+}
+footer {
+  background: linear-gradient(transparent, var(--panel) 17%);
+  border: 0;
+  padding-top: 19px;
+  gap: 5px;
+}
+.keys {
+  font-size: 12px;
+  text-shadow: 0 1px 3px #000;
+}
+kbd {
+  padding: 3px 6px;
+  border-bottom-width: 1px;
+}
+input {
+  accent-color: var(--tint);
+  margin-top: 4px;
+}
+@media (max-width: 1020px) {
+  #tally {
+    top: 115px;
+  }
+  #telemetry {
+    top: 47px;
+  }
+  .actions button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 690px) {
+  .actions {
+    top: 76px;
+    align-items: flex-start;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .actions button,
+  .labnav {
+    height: 27px;
+    min-height: 27px;
+  }
+  .labnav a {
+    width: 22px;
+  }
+  #tally {
+    top: 114px;
+    display: flex;
+    height: 28px;
+    gap: 6px;
+    font-size: 8px;
+    padding: 0 6px 0 13px;
+  }
+  #tally strong {
+    font-size: 11px;
+  }
+  .brand svg {
+    width: 22px;
+  }
+  footer {
+    gap: 4px;
+  }
+  .settings {
+    gap: 3px 12px;
+  }
+}
+
+/* Live flight adjustments sit below the lab toolbar. */
+#labSidebar {
+  position: absolute;
+  top: 114px;
+  bottom: 76px;
+  left: 2vw;
+  width: min(236px, 48vw);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+#labSidebar #route {
+  position: static;
+  flex: none;
+  width: 100%;
+}
+#flightSettings {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  pointer-events: auto;
+  color: #eef9ff;
+  background: var(--panel);
+  border-top: 2px solid var(--tint);
+  box-shadow: 0 6px 18px #0003;
+}
+.flightBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 9px;
+}
+.flightBar button {
+  background: transparent;
+  color: var(--tint);
+  font: 700 13px 'Space Grotesk';
+  border: 0;
+  cursor: pointer;
+  padding: 3px;
+}
+#foldSettings::before { content: '▾  '; }
+#foldSettings[aria-expanded=false]::before { content: '▸  '; }
+#flightDefaults { font: 500 11px 'IBM Plex Mono'; color: var(--flare); }
+#flightRows {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--tint) transparent;
+  padding: 0 12px 9px;
+}
+#flightRows .settings {
+  width: 100%;
+  display: block;
+  border-top: 1px solid #91c6e64a;
+  margin-top: 7px;
+  padding-top: 3px;
+}
+#flightRows label {
+  display: block;
+  width: 100%;
+  font: 500 11px 'IBM Plex Mono', monospace;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #c7dbeb;
+  padding-top: 5px;
+}
+#flightRows output { float: right; color: var(--tint); }
+#flightRows input { margin: 1px 0 0; height: 13px; }
+footer { min-height: 0; }
+#flightButtons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  border-top: 1px solid #91c6e64a;
+  padding: 8px;
+}
+#flightButtons button {
+  background: #203951;
+  color: #e4f5fc;
+  padding: 7px 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#flightButtons button:hover { outline: 1px solid var(--tint); }
+#flightButtons button[aria-pressed=true] { background: var(--tint); color: #071424; }
+#flightButtons button[aria-pressed=false] b { color: var(--flare); }
+#flightButtons #slow span { display: inline; }
+.keys #kneel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  background: transparent;
+  font-size: clamp(12px, 1vw, 16px);
+}
+#kneel:disabled { opacity: .55; cursor: default; }
+#kneel[aria-pressed=true], #kneel:enabled:hover { color: var(--tint); }
+@media (max-height: 800px) {
+  #flightRows label { padding-top: 2px; }
+}
+@media (max-width: 690px) {
+  #labSidebar { top: 180px; bottom: 112px; }
+  #flightButtons button { font-size: 10px; }
+  #flightRows label { font-size: 10px; }
+}
+@media (max-height: 460px) {
+  #labSidebar { overflow-y: auto; pointer-events: auto; }
+  #flightSettings { flex: none; }
+}
+
+body:not(.manual) #arena{cursor:default}
+#autoFire[aria-pressed=true], #mouse[aria-pressed=true]{color:#071424;background:var(--tint)}
+#jetMeter{position:absolute;top:112px;right:2vw;display:flex;align-items:center;gap:10px;background:var(--panel);padding:6px 12px;font:500 11px 'IBM Plex Mono';text-transform:uppercase;pointer-events:none}
+#jetMeter meter{width:104px;accent-color:var(--flare)}
+#jetMeter b{color:var(--tint);min-width:4ch}
+#jetMeter.locked b{color:#ff564b}
+#tuning{background:linear-gradient(145deg,#122c44,#071326);border:1px solid var(--tint);width:min(620px,94vw);padding:22px;text-align:left}
+#tuning form{display:flex;align-items:center;justify-content:space-between}
+#tuning h2{margin:0;font:italic 700 32px 'Barlow Condensed';text-transform:uppercase}
+#tuning button{background:var(--tint);color:#091627;padding:9px 15px}
+#tuning section{display:grid;grid-template-columns:1fr 1fr;gap:15px 28px;margin:20px 0}
+#tuning label{width:100%;font-size:12px}
+#tuning input{width:100%}
+#tuning #restore{background:#223d53;color:white}
+@media(max-width:1220px){#tally{top:114px}#jetMeter{top:152px}.actions button{padding-inline:9px}}
+@media(max-width:800px){#jetMeter{top:147px}.actions button{font-size:10px}}
+@media(max-width:535px){#tuning section{grid-template-columns:1fr}}
+
+#attitude {
+  position: absolute;
+  top: 112px;
+  right: 2%;
+  padding: 6px 12px;
+  background: #07152ee6;
+  color: #69ffca;
+  font: bold 13px monospace;
+  pointer-events: none;
+}
+#attitude.banked { color: #ffbd56; }
+
+@media(max-width:1220px){#attitude{top:152px}}
+@media (max-width: 690px) {
+  #jetMeter, #attitude { top: 147px; }
+  #message, #message.above {
+    left: auto;
+    right: 2vw;
+    max-width: 46vw;
+    white-space: normal;
+    transform: none;
+    padding: 6px 8px;
+  }
+  #message.above { top: 184px; }
+}

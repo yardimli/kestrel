@@ -43,7 +43,8 @@ export function createExhaust(scene, root) {
     const nozzle = new T.Group()
     pod.add(nozzle)
     nozzle.position.x = -0.557
-    const downward = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI / 2)
+    const downward = new T.Quaternion()
+    const axis = new T.Vector3(0, 0, 1)
     const glow = sprite(nozzle, 0xff690a, 2)
     const flame = Array.from({ length: 14 }, (_, i) => ({
       outer: sprite(nozzle, i < 6 ? 0xff990e : 0xff4b08, 3),
@@ -60,11 +61,12 @@ export function createExhaust(scene, root) {
     let next = 0
     let interval = 0
     const lifetime = 0.32
-    return (power, time, dt) => {
+    return (power, time, dt, lean) => {
       nozzle.visible = power > 0
       if (power > 0) {
-        // Keep the outlet attached to the pod, but cancel body lean and rack
-        // rotation so local -X always points down in world space.
+        // Cancel the animated rack rotation. Only powered steering
+        // angles the jet opposite the requested direction of travel.
+        downward.setFromAxisAngle(axis, Math.PI / 2 - lean)
         pod.getWorldQuaternion(nozzle.quaternion).invert().multiply(downward)
         const pulse = time * 38 + side * 2.7
         const length = power * (0.82 + 0.025 * Math.sin(pulse))
@@ -105,8 +107,8 @@ export function createExhaust(scene, root) {
       }
     }
   })
-  return (progress, returning, time, dt, jet = false) => {
+  return (progress, returning, time, dt, jet = false, lean = 0) => {
     const power = jet ? 1.55 : thrust(progress, returning)
-    for (const update of engines) update(power, time, dt)
+    for (const update of engines) update(power, time, dt, jet ? lean : 0)
   }
 }

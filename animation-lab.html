@@ -99,6 +99,7 @@
         font: 13px monospace;
         color: #a4dce3;
       }
+      #mixClip,
       #clip {
         width: min(225px, 60vw);
       }
@@ -157,13 +158,19 @@
   <body>
     <header>
       <h1>KESTREL <b>07</b> &nbsp; / &nbsp; ANIMATION LAB</h1>
+      <select id="library" aria-label="Animation library">
+        <option value="quaternius">Quaternius</option>
+        <option value="mixamo">Mixamo</option>
+      </select>
       <select id="view" aria-label="View angle">
         <option value="0">Side</option>
         <option value="-45">Three-quarter</option>
         <option value="-90">Front</option>
         <option value="90">Back</option>
       </select>
-      <span id="status">Loading motion library…</span><a href="./hangar.html">Hangar ↗</a>
+      <span id="status">Loading motion library…</span>
+      <a href="./hangar-mixamo.html">Mixamo hangar ↗</a>
+      <a href="./hangar.html">Hangar ↗</a>
     </header>
     <main>
       <canvas></canvas>
@@ -171,6 +178,7 @@
     </main>
     <nav id="steps" aria-label="Sequence stages"></nav>
     <footer>
+      <select id="mixClip" aria-label="Mixamo animation" hidden></select>
       <select id="rig" aria-label="Kestrel rig">
         <option value="new">Articulated</option>
         <option value="old">Original</option>

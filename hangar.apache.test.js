@@ -12,7 +12,36 @@ try {
       errors.push(message.text())
   })
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto('http://localhost/kestrel/hangar.html')
+  // Observe real decoded Web Audio sources without replacing playback.
+  await page.addInitScript(() => {
+    const files = new WeakMap()
+    const read = Response.prototype.arrayBuffer
+    Response.prototype.arrayBuffer = async function () {
+      const bytes = await read.call(this)
+      if (this.url.endsWith('.wav')) files.set(bytes, this.url.split('/').pop())
+      return bytes
+    }
+    const decode = AudioContext.prototype.decodeAudioData
+    AudioContext.prototype.decodeAudioData = async function (bytes) {
+      const buffer = await decode.call(this, bytes)
+      files.set(buffer, files.get(bytes))
+      return buffer
+    }
+    window.sounds = []
+    window.loops = new Set()
+    const start = AudioBufferSourceNode.prototype.start
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      window.sounds.push(files.get(this.buffer))
+      if (this.loop) {
+        window.loops.add(this)
+        this.addEventListener('ended', () => window.loops.delete(this))
+      }
+      return start.apply(this, args)
+    }
+  })
+  const mixamo = process.argv.includes('--mixamo')
+  await page.goto('http://localhost/kestrel/' + (mixamo ? 'hangar-mixamo.html' : 'hangar.html'))
+  if (mixamo) await page.waitForSelector('canvas[data-clip=idle]')
   await page.waitForSelector('canvas[data-engine]')
   const key = page.keyboard
   const mode = async (m) => {
@@ -25,18 +54,18 @@ try {
       await page.screenshot({ path: process.env.TEMP + '/' + name + '.png' })
   }
   await mode('walker')
-  await page.waitForSelector('#physics:enabled')
-  assert.equal(await page.locator('#physics').inputValue(), 'rapier')
+  assert.equal(await page.locator('#physics').textContent(), 'Rapier 2D')
   await page.click('#colliders')
   assert.equal(await page.locator('#colliders').getAttribute('aria-pressed'), 'true')
+  await page.locator('#volume').fill('0')
+  assert.equal(await page.locator('#volumeOut').textContent(), '0%')
+  await page.locator('#volume').fill('42')
   await page.locator('#gravity').fill('16')
   await page.locator('#friction').fill('0.4')
-  await page.selectOption('#physics', 'classic')
-  assert.ok(await page.locator('#colliders').isDisabled())
   await key.press('r')
+  assert.equal(await page.locator('#volumeOut').textContent(), '42%')
   assert.equal(await page.locator('#gravityOut').textContent(), '16 m/s²')
   assert.equal(await page.locator('#frictionOut').textContent(), '0.40')
-  await page.selectOption('#physics', 'rapier')
   await page.click('#colliders')
   await page.locator('#gravity').fill('24')
   await page.locator('#friction').fill('1')
@@ -52,8 +81,13 @@ try {
   await key.press('r')
   // A low airborne transformation should impact once and still reach flight.
   await key.press('ArrowUp')
-  await page.waitForFunction(() => parseFloat(document.querySelector('#alt').textContent) > 2)
+  await page.waitForFunction(() => {
+    const height = parseFloat(document.querySelector('#alt').textContent)
+    window.jumpPeak = Math.max(window.jumpPeak || 0, height)
+    return window.jumpPeak > 2 && height < window.jumpPeak - 0.6
+  })
   await key.press('t')
+  await page.getByText('Braking for transformation').waitFor()
   await mode('launch')
   await mode('flight')
   assert.ok(parseInt(await page.locator('#hp').textContent(), 10) < 100)
@@ -118,6 +152,7 @@ try {
     await key.up(shift)
     await clip('Sprint_Enter')
     await clip('Sprint_Loop')
+    if (mixamo) assert.equal(await page.locator('#arena').getAttribute('data-clip'), rig === 'old' ? 'Sprint' : 'running')
     assert.match(await page.locator('#extra').innerText(), /↑/)
     await key.press('Space')
     await page.waitForTimeout(80)
@@ -150,15 +185,24 @@ try {
   await key.press('k')
   await page.getByText('Kneel', { exact: true }).waitFor()
   await key.down('ArrowRight')
+  if (!mixamo) {
+    await page.waitForFunction(() => Number(document.querySelector('#coins').textContent) === 5)
+    assert.equal(await page.locator('#score').textContent(),'125')
+    assert.equal(await page.locator('#hp').textContent(),'100%')
+    assert.equal(await page.locator('#kills').textContent(),'0')
+  }
   await page.getByText('Stop and tap', { exact: false }).waitFor()
   await page.waitForTimeout(900)
   await key.up('ArrowRight')
   await key.press('ArrowUp')
   await mode('climb')
   await clip('ClimbLedge_RM')
+  if (mixamo) assert.equal(await page.locator('#arena').getAttribute('data-clip'), 'Freehang Climb')
   await page.waitForTimeout(165)
   await screenshot('pull')
   await mode('walker')
+  const deckHealth = parseInt(await page.locator('#hp').textContent(),10)
+  const landings = await page.evaluate(() => window.sounds.filter(n => n === 'land.wav').length)
   // The first deck is now inside the safe fall range.
   await key.down('ArrowLeft')
   await page.waitForFunction(() => parseFloat(document.querySelector('#alt').textContent) > 1)
@@ -167,15 +211,37 @@ try {
   await page.locator('#alt').getByText('0.0 m', { exact: true }).waitFor()
   await key.up('ArrowLeft')
   const hp = parseInt(await page.locator('#hp').textContent(), 10)
-  assert.equal(hp, 100)
+  // A safe drop still plays the normal landing cue, even when the
+  // return path crosses a surviving tank or drone.
+  assert.equal(await page.evaluate(() => window.sounds.filter(n => n === 'land.wav').length), landings + 1)
+  if (mixamo) assert.equal(hp, deckHealth)
+  else {
+    assert.ok(hp > 0 && hp <= deckHealth)
+    assert.equal((deckHealth - hp) % 10, 0)
+    assert.equal(await page.locator('#kills').textContent(), '0')
+  }
   await key.press('r')
   await key.press('t')
   await mode('flight')
   await screenshot('hover')
-  await key.press('d')
-  await page.getByText('Gear down', { exact: false }).waitFor()
+  if (mixamo) {
+    await key.press('d')
+    await page.getByText('Gear down', { exact: false }).waitFor()
+  } else {
+    assert.equal(await page.locator('#bullets').textContent(),'500')
+    assert.equal(await page.locator('#missilesLeft').textContent(),'50')
+    await page.getByText('Twin guns', { exact: true }).waitFor()
+    await key.down('Space')
+    await key.press('ControlLeft')
+    await page.waitForTimeout(950)
+    await key.up('Space')
+    assert.ok(Number(await page.locator('#bullets').textContent())<500)
+    assert.equal(await page.locator('#missilesLeft').textContent(),'49')
+    await page.getByText('L   /   Auto-deploy gear and land', { exact: false }).waitFor()
+  }
   await key.press('l')
   await mode('parked')
+  await page.waitForFunction(() => !window.loops.size)
   await key.press('t')
   await key.press('d')
   await mode('parked')
@@ -183,9 +249,11 @@ try {
   await mode('flight')
   await key.down('ArrowUp')
   await page.getByText('Impact damage', { exact: false }).waitFor()
+  const crashes = await page.evaluate(() => window.sounds.filter(n => n === 'crash.wav').length)
   await key.up('ArrowUp')
   await key.press('t')
   await page.getByText('Hard landing', { exact: false }).waitFor()
+  assert.equal(await page.evaluate(() => window.sounds.filter(n => n === 'crash.wav').length), crashes + 1)
   assert.ok(parseInt(await page.locator('#hp').textContent(), 10) < 100)
   await key.press('r')
   await key.press('t')
@@ -200,6 +268,15 @@ try {
   await page.getByRole('button', { name: /Restart/ }).click()
   await mode('walker')
   assert.equal(await page.locator('#hp').textContent(), '100%')
+  await page.waitForFunction(() => !window.loops.size)
+  const played = await page.evaluate(() => window.sounds)
+  console.log('Audio', played)
+  if (!mixamo) {
+    for (const name of ['cannon', 'ricochet', 'launch', 'rocket', 'strike', 'blast'])
+      assert.ok(played.includes(name + '.wav'), 'Missing weapon playback for ' + name)
+  }
+  for (const name of ['walk', 'run', 'rotor', 'startup', 'shutdown', 'jet', 'ignition', 'jump', 'climb', 'land', 'crash'])
+    assert.ok(played.includes(name + '.wav'), 'No playback for ' + name)
 } finally {
   await browser.close()
 }

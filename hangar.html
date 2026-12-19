@@ -27,7 +27,7 @@
           <path fill="#ff6326" d="M0 3h46L34 12H8zm10 12h23l-9 8h-8zm8 11h10l-6 8z" /></svg
         >KESTREL <b>07</b>
       </div>
-      <div class="sector">HANGAR <strong>01</strong><small>FLIGHT TEST</small></div>
+      <div class="sector">HANGAR <strong>01</strong><small>TARGET RANGE</small></div>
       <div id="telemetry"><i></i><strong id="mode">Walker</strong><span id="alt"></span></div>
       <div class="health fuel">
         Fuel <strong id="fuel">100%</strong>
@@ -47,22 +47,33 @@
       <button id="kneel" aria-pressed="false" aria-keyshortcuts="K">
         <kbd>K</kbd> <span id="kneelLabel">Kneel</span>
       </button>
-      <select id="physics" aria-label="Physics engine" title="Physics engine" disabled>
-        <option value="rapier">Rapier 2D</option>
-        <option value="classic">Classic</option>
-      </select>
-      <button id="colliders" aria-pressed="false" disabled>Colliders</button>
+      <span id="physics">Rapier 2D</span>
+      <button id="colliders" aria-pressed="false">Colliders</button>
+    </div>
+    <div id="rewards" aria-hidden="true"></div>
+    <div id="tally">
+      <span>Score <strong id="score">0</strong></span>
+      <span>Coins <strong id="coins">0</strong></span>
+      <span>Kills <strong id="kills">0</strong></span>
+      <span>Bullets <strong id="bullets">500</strong></span>
+      <span>Missiles <strong id="missilesLeft">50</strong></span>
     </div>
     <div id="message" role="status"></div>
     <footer>
       <div class="keys">
         <div><kbd>←</kbd><kbd>→</kbd><span id="move">Run</span></div>
         <div id="extra"></div>
+        <div><kbd>Space</kbd><span id="fire">Arm guns</span></div>
+        <div id="missiles" hidden><kbd>Ctrl</kbd>Missiles</div>
         <div><kbd>T</kbd>Transform</div>
         <div><kbd>D</kbd>Gear</div>
         <div><kbd>L</kbd><span id="land">Land / Lift</span></div>
       </div>
       <div class="settings">
+        <label>
+          Volume <output id="volumeOut">60%</output>
+          <input id="volume" aria-label="Volume" type="range" min="0" max="100" value="60" />
+        </label>
         <label
           >Wind <output id="windOut">Calm</output
           ><input id="wind" type="range" min="-6" max="6" step=".5" value="0"
@@ -84,7 +95,7 @@
     <dialog id="over">
       <small>Structural integrity / 0%</small>
       <h1>Hull failure</h1>
-      <p>Game over · Safe drop up to 10.8 m</p>
+      <p>Final score <strong id="finalScore">0</strong></p>
       <button id="again">Restart trial &nbsp; [R]</button>
     </dialog>
     <script type="module" src="./hangar.js"></script>

@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Thexder Neo · Stage explorer</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #0b131d;
+      color: #edf5fc;
+      font: 14px system-ui;
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+    }
+    header,
+    footer {
+      padding: 16px 24px;
+      background: #111e2c;
+    }
+    header,
+    section,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      border-bottom: 1px solid #304150;
+      justify-content: space-between;
+    }
+    b {
+      font-size: 18px;
+      letter-spacing: 1px;
+      font-style: italic;
+    }
+    small {
+      font: 11px monospace;
+      letter-spacing: 2px;
+      color: #ff9559;
+      display: block;
+      margin-top: 4px;
+    }
+    button,
+    select,
+    output {
+      background: #1b2c3e;
+      color: inherit;
+      font: 600 13px system-ui;
+      border: 1px solid #395066;
+      border-radius: 6px;
+      height: 36px;
+      padding: 0 13px;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      border-color: #88bbd7;
+    }
+    button[aria-pressed='true'] {
+      background: #134353;
+      border-color: #50d7db;
+      color: #8fffff;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    output {
+      display: grid;
+      place-items: center;
+      background: transparent;
+      border: 0;
+      min-width: 64px;
+      padding: 0;
+      cursor: default;
+    }
+    main {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      background:
+        linear-gradient(#16253466 1px, transparent 1px),
+        linear-gradient(90deg, #16253466 1px, transparent 1px), #070f19;
+      background-size: 32px 32px;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      touch-action: none;
+      cursor: grab;
+    }
+    canvas:active {
+      cursor: grabbing;
+    }
+    #inspect {
+      position: absolute;
+      pointer-events: none;
+      color: #ffd695;
+      background: #071321f5;
+      padding: 7px 10px;
+      border: 1px solid #cc9b51;
+      border-radius: 4px;
+      font: 12px monospace;
+      z-index: 3;
+    }
+    #tools {
+      background: #0e1b28;
+      padding: 7px 16px;
+      gap: 6px;
+      border-bottom: 1px solid #304150;
+    }
+    #tools button,
+    #tools select {
+      font-size: 12px;
+      height: 29px;
+      padding: 0 9px;
+    }
+    #tools span {
+      font: 11px monospace;
+      color: #8cb1c8;
+      margin: 0 4px;
+      text-transform: uppercase;
+    }
+    #bossLabel,
+    #status {
+      position: absolute;
+      top: 14px;
+      left: 20px;
+      background: #0d1725ea;
+      padding: 8px 12px;
+      border-radius: 5px;
+      font: 12px monospace;
+      color: #adcfde;
+      pointer-events: none;
+    }
+    footer {
+      border-top: 1px solid #304150;
+    }
+    section {
+      justify-content: space-between;
+      margin-bottom: 10px;
+      color: #aac2d4;
+      font-size: 12px;
+    }
+    #mini {
+      width: 100%;
+      height: 74px;
+      background: #08121e;
+      cursor: crosshair;
+    }
+    #pos {
+      font: 12px monospace;
+      color: #65e1e2;
+    }
+    @media (max-width: 1160px) {
+      header,
+      footer {
+        padding: 8px;
+      }
+      nav {
+        gap: 4px;
+      }
+      button,
+      select {
+        padding: 0 8px;
+      }
+      #mini {
+        height: 46px;
+      }
+      section {
+        font-size: 11px;
+      }
+      b {
+        font-size: 14px;
+      }
+    }
+  </style>
+  <header>
+    <div><b>THEXDER NEO</b><small>STAGE EXPLORER</small></div>
+    <nav>
+      <button id="prev" aria-label="Previous stage">◀</button
+      ><select aria-label="Stage" id="stage"></select
+      ><button id="next" aria-label="Next stage">▶</button>
+    </nav>
+    <nav>
+      <button id="art">Artwork</button><button id="lines">Collision</button
+      ><button id="enemies" aria-pressed="true">Enemies</button>
+    </nav>
+    <nav>
+      <button id="out" aria-label="Zoom out">−</button><output id="scale"></output
+      ><button id="in" aria-label="Zoom in">+</button><button id="fit">Fit map</button
+      ><button id="reset">Start</button>
+    </nav>
+  </header>
+  <nav id="tools">
+    <button id="pause">Pause</button>
+    <select
+      id="patrol"
+      aria-label="Enemy animation"
+      title="Patrols are simulated from the geometry. Clips use the original animation data."
+    >
+      <option value="patrol">Simulated patrols</option>
+      <option value="clip">Clips in place</option>
+      <option value="static">Static spawns</option>
+    </select>
+    <button id="doors" aria-pressed="true" title="Exit shutter with a preview opening cycle">
+      Shutter
+    </button>
+    <button id="hazards" aria-pressed="true">Hazards</button>
+    <button id="blocks" aria-pressed="true">Blocks</button>
+    <button id="drops" aria-pressed="true" title="Click a model or block to simulate a drop">
+      Drop preview
+    </button>
+    <button id="restore">Restore</button>
+    <span>Jump to</span>
+    <button id="beam">Next beam</button>
+    <button id="block">Next block</button>
+    <button id="exit">Exit</button>
+    <select id="boss" aria-label="Inspect boss models">
+      <option value="">Stage view</option>
+      <option value="boss01">Boss 01</option>
+      <option value="boss03">Boss 03</option>
+    </select>
+  </nav>
+  <main>
+    <div id="bossLabel" hidden>Boss preview · Placement unknown · Choose Stage view to return</div>
+    <div id="inspect" hidden></div>
+    <div id="status" role="status">Reading stage archive…</div>
+  </main>
+  <footer>
+    <section>
+      <span
+        >Drag to pan · Scroll to zoom · Click an enemy or block to preview a drop · Click the exit
+        shutter to cycle open, closed and auto</span
+      ><span id="pos"></span>
+    </section>
+    <canvas id="mini"></canvas>
+  </footer>
+  <script type="module" src="./neo-viewer.js"></script>
+</html>

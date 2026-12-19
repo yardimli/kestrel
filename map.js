@@ -1,14 +1,15 @@
+import {lab,labDecks,halfSpan,stageHeight} from './lab-layout.js'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 // Coordinates are in the player's XY plane. The visible deck and the
 // collision face are built from the same rectangle, including its underside.
-export const width = 240,
-  roof = 56
+export const width = lab ? halfSpan : 240,
+  roof = lab ? stageHeight : 56
 export const solids = [
   { left: -width, right: width, top: 0, bottom: -3 },
   { left: -width, right: width, top: roof + 3, bottom: roof },
-  ...[-1, 1].flatMap((s) =>
+  ...(lab ? labDecks() : [-1, 1].flatMap((s) =>
     [
       [28, 60, 6.5, 0],
       [60, 96, 15, 13.6],
@@ -22,7 +23,7 @@ export const solids = [
       top,
       bottom,
     })),
-  ),
+  )),
 ]
 
 // A painted steel panel atlas, repeated across each recessed bay.

@@ -373,7 +373,7 @@ button {
   min-height: 30px;
 }
 
-/* Keep all four tuning controls on screen alongside the keyboard hints. */
+/* Keep all five tuning controls on screen alongside the keyboard hints. */
 .settings label {
   width: clamp(122px, 10.7vw, 192px);
   letter-spacing: 0.3px;
@@ -389,7 +389,7 @@ button {
     gap: 9px;
   }
   .settings {
-    width: min(94vw, 900px);
+    width: min(94vw, 1040px);
     gap: 3vw;
   }
   .settings label {
@@ -405,5 +405,48 @@ button {
     gap: 6px 20px;
   }
   .actions { top: 66px; }
-  #message:not(.above) { bottom: 165px; }
+  .settings label:first-child { grid-column: 1 / -1; }
+  #message:not(.above) { bottom: 207px; }
 }
+
+.keys > [hidden] { display: none; }
+
+#tally {
+  position: absolute;
+  top: 80px;
+  right: 3vw;
+  display: flex;
+  gap: 15px;
+  align-items: center;
+  padding: 0 14px;
+  height: 40px;
+  background: #0a1928ed;
+  border-right: 3px solid #ff6326;
+  font: 500 11px 'IBM Plex Mono', monospace;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+#tally span { display:flex;align-items:center;gap:5px }
+#tally strong { font-size:16px;color:#ffcf60 }
+#tally #bullets {color:#ffa657}
+#tally #missilesLeft {color:#dfadff}
+#tally .empty strong {color:#ff6045 !important}
+#rewards { position:absolute; inset:0; overflow:hidden;pointer-events:none }
+#rewards span { position:absolute; top:0;left:0;white-space:nowrap;text-transform:uppercase;
+  font:italic 700 23px 'Barlow Condensed';text-shadow:0 2px 3px #091724,0 0 7px #091724; }
+@media(max-width:1110px){ #tally { top:124px; height:32px; } }
+@media(max-width:690px){ #tally { top:98px;display:grid;grid-template-columns:auto auto;gap:3px 11px;height:auto;padding:6px; font-size:9px } #tally strong {font-size:13px} }
+@media(max-width:435px){#tally {grid-template-columns:auto}}
+
+.health.warn { --alarm:#ffda32; animation:low-level .85s ease-in-out infinite alternate }
+.health.critical { --alarm:#ff394d; animation:low-level .42s ease-in-out infinite alternate }
+.health:is(.warn,.critical) strong { color:var(--alarm) !important }
+.health:is(.warn,.critical) .bar { outline:1px solid var(--alarm) }
+.health:is(.warn,.critical) .bar div { background:var(--alarm) !important }
+@keyframes low-level { to { opacity:.52; filter:drop-shadow(0 0 6px var(--alarm)) } }
+#route { position:absolute;left:2vw;top:116px;width:min(24vw,320px);height:auto;background:#06152ad9;pointer-events:none;border:1px solid #91c8e659;padding:4px }
+#success { background:linear-gradient(130deg,#143852,#07162b);border:1px solid var(--tint);box-shadow:0 0 64px #156c9966;padding:38px min(8vw,72px) }
+#success small {color:var(--tint);letter-spacing:.18em}
+#success button {margin-top:14px;color:#061727;background:var(--tint)}
+@media(max-width:900px){#route{top:auto;bottom:24%;width:28vw}}
+@media(prefers-reduced-motion:reduce){.health.warn,.health.critical{animation:none}}

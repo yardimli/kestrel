@@ -9,3 +9,7 @@ Thumbs.db
 .env.local
 /Universal Animation Library\[Source\]
 /Universal Animation Library\[Standard\]
+
+/sound-sources/
+/thexder-neo/
+*.zip

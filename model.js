@@ -642,7 +642,8 @@ export function build(scene, paintBadge = badge, articulated = false) {
       [0.75, 0.07, 0.158, 0.268],
       [0.94, 0.038, 0.073, 0.21],
     ])
-    box(arm, light, 0.57, 0.073, s * 0.294, 0.353, 0.043, 0.036, 0.015).rotation.y = s * 0.097
+    const armLight = box(arm, light, 0.57, 0.073, s * 0.294, 0.353, 0.043, 0.036, 0.015)
+    armLight.rotation.y = s * 0.097
     box(hand, joint, 0.117, 0, 0, 0.35, 0.27, 0.337, 0.079)
     for (let j = 0; j < 4; j++)
       box(hand, steel, 0.223, 0.066, (j - 1.5) * 0.08, 0.17, 0.184, 0.063, 0.024)
@@ -752,6 +753,7 @@ export function build(scene, paintBadge = badge, articulated = false) {
       foot,
       toePivot,
       shoulder,
+      armLight,
       hand,
       upper,
       arm,
