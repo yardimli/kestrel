@@ -1,3 +1,4 @@
+import { flightDefaults } from './flight-settings.js'
 import { halfSpan, passages } from './lab-layout.js'
 
 // Percentage rates are per simulation second. Heat is a separate 0–1 meter.
@@ -13,18 +14,25 @@ export const defaults = {
   airDamage: 1.5,
   arc: 40,
   detection: 1,
-  zoom: 55,
-  tiltMs: 750,
-  levelMs: 2000,
-  counterMs: 2000,
-  oppositeMs: 2000,
-  maxBank: 50,
-  overshoot: 10,
-  airResistance: 100,
+  ...flightDefaults,
 }
-// Shared by the flight controller and approach warnings.
-export const landingLimits = { sink: 8, slide: 7, bank: Math.PI / 12 }
 export const tuning = { ...defaults }
+// Read the live thresholds in collision handling and the HUD.
+export const landingLimits = {
+  get sink() { return tuning.safeSink },
+  get slide() { return tuning.safeSlide },
+  get bank() { return tuning.safeBank * Math.PI / 180 },
+}
+// Integrate v / drag(v) for the same two drag regimes used by Arena.coast.
+// This estimates the free glide, ignoring walls, gusts and landing.
+export function coastDistance(vx) {
+  const speed = Math.abs(vx)
+  if (!speed) return 0
+  const scale = 0.125 * tuning.airResistance / 100
+  if (!scale) return Infinity
+  const v = Math.min(speed, 32)
+  return ((speed ** 2 - v ** 2) / 60 + v / 0.9 - 1.2 / 0.81 * Math.log1p(0.75 * v)) / scale
+}
 export const stations = [
   [27, 36],
   [164, 39],

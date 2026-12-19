@@ -14,7 +14,6 @@ const walkRadius = 1.65,
   rotorRadius = 4.22
 // Free flight uses separate acceleration and coast times. Doubling the
 // speed with the same horizontal coast time doubles the stopping distance.
-const labFlightSpeed = 40, climbSpeed = 22.2, spoolSeconds = 3
 // All lab angular timings describe a full bank to/from level.
 const radians = Math.PI / 180
 const levelRate = () => tuning.maxBank * radians * 1000 / tuning.levelMs
@@ -34,7 +33,6 @@ const defaultGravity = 24,
   launchSeconds = 1.68,
   hipHeight = 2.64,
   crashSettleTime = 0.16,
-  idleRotor = 12,
   hullHeight = 0.64,
   wheelHeight = 1.036
 export const fuelCapacity = 15
@@ -57,7 +55,7 @@ export class Arena {
       sim.grounded = false // Reserved for walker foot contact.
       sim.down = true
       sim.gear = 1
-      sim.rpm = idleRotor
+      sim.rpm = Math.min(tuning.idle, tuning.maxRotor)
       sim.enter('parked')
     }
     return sim
@@ -110,6 +108,7 @@ export class Arena {
 
   hitPatrol(contact, damage = 10, cap = Infinity) {
     if (!this.health || this.mode === 'broken') return
+    if (damage <= 0 || cap <= 0) return
     const projectile = damage !== 10 && !contact.hazard
     if(lab && this.shield && projectile && this.fuel>0){
       const cost=damage*tuning.shield*fuelCapacity/100
@@ -193,11 +192,14 @@ export class Arena {
   rpm = 0
   tilt = 0
   bank = 0
-  releaseSide = 0
+  reversalTime = 0
   counterDirection = 0
   driveTime = 0
   rotorTime = 0
-  rotorStart = idleRotor
+  rotorStart = tuning.idle
+  turnDuration = 0.46
+  windPhase = 0
+  accelerationX = 0
   reverse = 0
   turnPresses = 0
   turnDeadline = 0
@@ -214,7 +216,7 @@ export class Arena {
     // Positive yaw takes the nose through -Z on the first half-turn
     // (away from the side camera) and +Z on the return trip.
     const target = 2 * this.fullTurns + (this.dir === 1 ? 0 : 1)
-    return Math.PI * (target - ease(this.turn / 0.46))
+    return Math.PI * (target - ease(this.turn / this.turnDuration))
   }
   kneeling = false
   knee = 0
@@ -362,6 +364,7 @@ export class Arena {
   noticeTime = 0
   recover = 0
   enter(mode) {
+    this.accelerationX = 0
     this.wallContact = 0
     this.overheadContact = false
     // Preserve the amount of hover at the moment landing or return starts.
@@ -374,7 +377,7 @@ export class Arena {
     this.hoverRecovery = null
     this.braking = null
     if (mode !== 'flight' || this.mode !== 'takeoff') {
-      this.releaseSide = this.counterDirection = 0
+      this.reversalTime = this.counterDirection = 0
       this.bank = this.driveTime = this.rotorTime = 0
     }
     this.foldAssist = 0
@@ -621,14 +624,14 @@ export class Arena {
     this.gearDelay = Math.max(0, this.gearDelay - dt)
     this.strikeCooldown = Math.max(0, this.strikeCooldown - dt)
     if (lab && this.mode === 'flight') {
-      // Allow 0.61 seconds for extension. A late flare cannot instantly
+      // A late flare cannot instantly
       // produce wheels. Keep them down through a dive until we climb away.
       const height = this.altitude
-      if (height > 13 || this.vy > 2) this.down = false
-      else if (!this.gearDelay && height <= 11 && this.vy <= 0 && this.vy >= -10 && Math.abs(this.vx) <= 12)
+      if (height > tuning.gearHeight + 2 || this.vy > 2) this.down = false
+      else if (!this.gearDelay && height <= tuning.gearHeight && this.vy <= 0 && this.vy >= -Math.max(10, landingLimits.sink) && Math.abs(this.vx) <= Math.max(12, landingLimits.slide))
         this.down = true
     }
-    const gearRate = this.hardLanding ? 1 / crashSettleTime : 1.65
+    const gearRate = this.hardLanding ? 1 / crashSettleTime : lab && this.down ? 1000 / tuning.gearMs : 1.65
     this.gear = approach(this.gear, Number(this.down), dt * gearRate)
     const helicopter = ['flight', 'landing', 'takeoff'].includes(this.mode)
     const jetInput = dy > 0 || (lab && dx !== 0)
@@ -757,7 +760,8 @@ export class Arena {
         const duration = lab ? (this.hardLanding ? crashSettleTime : flare) : 0.85 + (this.startY - this.base) / 8
         const u = Math.min(1, this.age / duration)
         this.guide(dt, this.x, this.startY + (rest - this.startY) * (lab ? u * (2 - u) : ease(u)))
-        if (!this.hardLanding) this.tilt = approach(this.tilt, -0.09 * Math.sin(Math.PI * u) ** 2, dt * 1.25)
+        if (lab) this.tilt = approach(this.tilt, 0, dt * levelRate())
+        else if (!this.hardLanding) this.tilt = approach(this.tilt, -0.09 * Math.sin(Math.PI * u) ** 2, dt * 1.25)
         if (u === 1) {
           this.tilt = 0
           this.hardLanding = false
@@ -766,14 +770,15 @@ export class Arena {
         break
       }
       case 'parked':
-        this.rpm = approach(this.rpm, lab ? idleRotor : 0, dt * 14)
+        this.rpm = approach(this.rpm, lab ? Math.min(tuning.idle, tuning.maxRotor) : 0, dt * (lab ? 8.4 / tuning.spinDown : 14))
         break
       case 'takeoff': {
-        const u = clamp(lab ? this.age / 1.1 : (this.age - 1) / 1.1, 0, 1)
+        const u = clamp(lab ? this.age / tuning.liftTime : (this.age - 1) / 1.1, 0, 1)
         // Idle lift starts immediately. A warm rotor gives a quicker second takeoff.
         if (lab && (dy > 0 || this.poweredTakeoff)) {
           this.poweredTakeoff = true
-          const contact = this.move(dt, 0.75, 0, 0.75 * this.gravity + climbSpeed / spoolSeconds)
+          const accel = Math.min(tuning.climb / tuning.climbRamp, Math.max(0, (tuning.climb - this.vy) / dt))
+          const contact = this.move(dt, 1, 0, this.gravity + accel)
           this.bank = approach(this.bank, 0, levelRate() * dt)
           this.tilt = -this.bank * Math.cos(this.heading)
           if (this.y >= this.base + 2.05 || contact.ceiling) {
@@ -787,13 +792,13 @@ export class Arena {
         }
         // Clear the deck before folding the wheels into the hull.
         if (lab && u >= 0.25) this.down = false
-        // Triple the distance from the parked hull, leaving rotor clearance.
+        // A single-arrow takeoff follows the configured rise unless the roof intervenes.
         const rise = this.base + 4.45 - this.startY
-        const targetY = this.startY + (lab ? 3 * rise : rise) * ease(u)
+        const targetY = this.startY + (lab ? tuning.rise : rise) * ease(u)
         if (lab) {
           // Start building travel speed while the wheels are still folding.
           const roof = this.physics.ceilingAt(this.x, this.y, rotorRadius) - 2.8
-          this.vy = clamp((Math.min(roof, targetY) - this.y) / dt, 0, climbSpeed)
+          this.vy = clamp((Math.min(roof, targetY) - this.y) / dt, 0, Math.max(tuning.climb, 1.5 * tuning.rise / tuning.liftTime))
           this.move(dt, 0, this.horizontalMotor(dt, dx))
         } else {
           this.guide(dt, this.x, targetY)
@@ -812,8 +817,8 @@ export class Arena {
       if (lab && (this.mode === 'flight' || this.mode === 'takeoff') && (dx || dy > 0)) {
         // Continue the same spool across liftoff, including a warm restart.
         if (!this.rotorTime) this.rotorStart = this.rpm
-        this.rotorTime = Math.min(spoolSeconds, this.rotorTime + dt)
-        this.rpm = this.rotorStart + (29 - this.rotorStart) * this.rotorTime / spoolSeconds
+        this.rotorTime = Math.min(tuning.spool, this.rotorTime + dt)
+        this.rpm = this.rotorStart + (tuning.maxRotor - this.rotorStart) * this.rotorTime / tuning.spool
         return
       }
       this.rotorTime = 0
@@ -821,9 +826,9 @@ export class Arena {
         !lab && (this.mode === 'takeoff' || this.vy > 0.12)
           ? 29
           : this.mode === 'landing' || this.vy < -0.12
-            ? (lab ? 21 : 14)
-            : (lab ? 23 : 20)
-      this.rpm = approach(this.rpm, rate, dt * 30)
+            ? (lab ? Math.min(tuning.descending, tuning.maxRotor) : 14)
+            : (lab ? Math.min(23, tuning.maxRotor) : 20)
+      this.rpm = approach(this.rpm, rate, dt * (lab && this.rpm > rate ? 18 / tuning.spinDown : 30))
     }
   }
   brakeForLaunch(dt) {
@@ -923,7 +928,7 @@ export class Arena {
     const spinTime = (u - rotorExtensionStart) * launchSeconds
     const lift = ease(clamp(spinTime / rotorCatchSeconds, 0, 1))
     const foldToDeck = lab && !this.airborneFold
-    this.rpm = foldToDeck ? idleRotor * lift : 29 * lift
+    this.rpm = (foldToDeck ? Math.min(tuning.idle, tuning.maxRotor) : lab ? tuning.maxRotor : 29) * lift
     if (foldToDeck && !this.launchHit && u >= 0.74) this.down = true
     const clearance = hipHeight - 2 * ease(clamp((u - 0.36) / 0.34, 0, 1))
     if (lab && this.launchHit) {
@@ -954,7 +959,7 @@ export class Arena {
         // Finish folding with the rotor stopped. Keep falling after the
         // final pose for midair transformations high above a landing site.
         const fallScale = u < 1 ? scale * scale : 1
-        this.move(dt, 0.75 * fallScale)
+        this.move(dt, fallScale)
         // Read held controls at handoff, even if keydown happened mid-fold.
         if (u === 1 && rotorRequested && this.y > floor + 2 && !this.launchHit) {
           const vy = this.vy
@@ -1253,50 +1258,69 @@ export class Arena {
     }
   }
   horizontalMotor(dt, dx) {
+    const labFlightSpeed = tuning.speed * (dx === -this.dir ? tuning.backward / 100 : 1)
+    const spoolSeconds = tuning.ramp
     const launchBank = tuning.maxBank * radians
     const fraction = clamp(dx * this.vx / labFlightSpeed, 0, 1)
     if (!dx) {
-      // Latch the side once. Recomputing it after crossing zero would
-      // reverse the overshoot each frame and make the hull oscillate.
-      this.counterDirection = 0
-      if (!this.releaseSide) this.releaseSide = Math.sign(this.bank)
-      const rest = -this.releaseSide * Math.min(tuning.overshoot, tuning.maxBank) * radians
-      this.bank = approach(this.bank, rest, dt * levelRate())
+      // Climb, dive and coasting all have neutral horizontal input.
+      // Never carry a reversal past level once lateral thrust stops.
+      this.reversalTime = this.counterDirection = 0
+      this.bank = approach(this.bank, 0, dt * levelRate())
     } else {
-      this.releaseSide = 0
-      const cruise = clamp((fraction - 0.7) / 0.3, 0, 1)
+      const trim = tuning.trimAt / 100
+      const cruise = clamp((fraction - trim) / (1 - trim), 0, 1)
       const clearance = ease(clamp((this.altitude - 1.2) / 3, 0, 1))
-      const cruiseBank = Math.min(30 * radians, launchBank)
-      const angle = dx * (launchBank + (cruiseBank - launchBank) * cruise) * clearance
+      const cruiseBank = Math.min(tuning.cruiseBank * radians, launchBank)
+      const target = (launchBank + (cruiseBank - launchBank) * cruise) * clearance
       // Separate the two halves of counter-steering. Spend any time left
       // in the tick after reaching level on the new bank.
       let remaining = dt
       if (dx * this.bank < 0) {
         this.counterDirection = dx
+        this.reversalTime = 0
         const rate = launchBank * 1000 / tuning.counterMs
         remaining = Math.max(0, dt - Math.abs(this.bank) / rate)
         this.bank = approach(this.bank, 0, dt * rate)
       }
-      const duration = dx === this.counterDirection ? tuning.oppositeMs : tuning.tiltMs
-      const trimming = cruise > 0 && dx * this.bank > Math.abs(angle)
+      const reversing = dx === this.counterDirection
+      const duration = reversing ? tuning.oppositeMs : tuning.tiltMs
       const rate = launchBank * 1000 / duration
-      this.bank = approach(this.bank, angle, remaining * rate * (trimming ? 1.5 : 1))
+      // Lead the normal steering curve only after counter-steering through
+      // level. Blend the extra angle in, keeping the configured tilt limit.
+      let lead = 0
+      if (reversing && remaining > 0) {
+        this.reversalTime += remaining * 1000
+        const peak = Math.min(250, duration / 2)
+        const recover = tuning.recenterMs
+          ? ease(clamp((this.reversalTime - peak) / tuning.recenterMs, 0, 1))
+          : 0
+        lead = tuning.overshoot * radians * ease(Math.min(1, this.reversalTime / peak)) * (1 - recover)
+      }
+      const angle = dx * Math.min(launchBank * clearance, target + lead)
+      const trimming = cruise > 0 && dx * this.bank > Math.abs(angle)
+      const steering = reversing && tuning.overshoot
+        ? Math.min(Math.abs(angle), rate * this.reversalTime / 1000 + lead) * dx
+        : angle
+      const speed = reversing && lead ? Math.max(rate, launchBank * 1000 / tuning.tiltMs) : rate
+      this.bank = approach(this.bank, steering, remaining * speed * (trimming ? 1.5 : 1))
     }
     if (Math.abs(this.bank) < 1e-10) this.bank = 0
     this.tilt = -this.bank * Math.cos(this.heading)
 
     if (!dx || dx * this.vx < 0) this.driveTime = 0
     // Helicopter drag is independent of jetpack drag and powered braking.
-    if (!dx) return coast(this.vx, dt, 0.125 * tuning.airResistance / 100)
+    if (!dx) return coast(this.vx - this.wind, dt, 0.125 * tuning.airResistance / 100)
     const target = clamp(this.wind + gust(this) + labFlightSpeed * dx, -labFlightSpeed, labFlightSpeed)
     // Only a bank aligned with thrust adds acceleration. Keep the same
     // passive glide and brake normally until reverse travel begins.
-    let limit = 13 // Reverse thrust slows forward travel at 13 m/s².
+    let limit = tuning.brake
     if (dx * this.vx >= 0) {
       const t = Math.min(1, (this.driveTime + dt / 2) / spoolSeconds)
       const lean = Math.max(0, dx * this.bank / launchBank)
-      const boost = 12 * lean * (1 - t)
-      limit = labFlightSpeed / spoolSeconds * (0.3 + 1.4 * t) + boost
+      const boost = tuning.boost * lean * (1 - t)
+      const initial = tuning.initial / 100
+      limit = labFlightSpeed / spoolSeconds * (initial + 2 * (1 - initial) * t) + boost
       // Spread the remaining acceleration over the rest of the spool-up.
       // Reapplying thrust during a glide starts partway through that ramp.
       const remaining = Math.min(spoolSeconds * (1 - fraction), spoolSeconds - this.driveTime)
@@ -1307,30 +1331,41 @@ export class Arena {
   }
 
   pilot(dt, dx, dy) {
-    const ax = this.horizontalMotor(dt, dx)
-    const gravity = 0.75 * this.gravity
+    this.windPhase += dt * 2 * Math.PI * tuning.frequency
+    const gustForce = tuning.turbulence * (0.7 * Math.sin(this.windPhase) + 0.3 * Math.sin(2.37 * this.windPhase))
+    const ax = this.horizontalMotor(dt, dx) + gustForce
+    const gravity = this.gravity
     // Rapier carries a released climb through its apex under gravity.
     let thrust = 0
     if (dx || dy) this.foldAssist = 0
     if (dy > 0) {
-      // Keep braking a fall responsive, then build climb speed over three seconds.
-      const acceleration = this.vy < 0 ? 26 : Math.min(climbSpeed / spoolSeconds, Math.max(0, (climbSpeed - this.vy) / dt))
+      const acceleration = this.vy < 0 ? tuning.recovery :
+        Math.min(tuning.climb / tuning.climbRamp, Math.max(0, (tuning.climb - this.vy) / dt))
       thrust = gravity + acceleration
     } else if (dy < 0) thrust = -10
     else if (dx || this.foldAssist > 0) {
-      // Level flight damps vertical drift with bounded thrust, preserving momentum.
-      thrust = gravity - clamp(6 * this.vy, -26, 26)
+      const lift = dx ? tuning.steerLift / 100 : 1
+      thrust = gravity * lift - clamp(6 * this.vy, -tuning.recovery, tuning.recovery)
     } else if (this.vy <= 0) {
-      // Rotor drag grows with airspeed. A released craft drops promptly
-      // from hover, then approaches 14 m/s without clamping Rapier velocity.
-      const drag = Math.min(2, (this.vy / 14) ** 2)
-      thrust = gravity * (0.3 + 0.7 * drag)
+      // Change the drag curve while keeping the selected terminal speed.
+      const ratio = -this.vy / tuning.fall
+      const drag = tuning.verticalDrag ? Math.min(2, ratio ** (200 / tuning.verticalDrag)) : 0
+      // Idle blades still support part of the aircraft during descent.
+      // Preserve the previous sink curve and wheel deployment window under full gravity.
+      const idleLift = 0.475
+      thrust = gravity * (idleLift + (1 - idleLift) * drag)
     }
+    if (thrust > 0) thrust *= 1 - tuning.liftLoss / 100 * Math.min(1, Math.abs(this.bank) / (tuning.maxBank * radians))
+    // Limit passive descent with lift, leaving velocity integration to Rapier.
+    // A deliberate dive can still exceed the unpowered fall speed.
+    if (!dy) thrust = Math.max(thrust, gravity + Math.min(tuning.recovery, (-tuning.fall - this.vy) / dt))
     this.foldAssist = Math.max(0, this.foldAssist - dt)
     // Predict incoming speed only for impact damage.
     const vx = this.vx + ax * dt
     const vy = this.vy + (thrust - gravity) * dt
-    const contact = this.move(dt, 0.75, ax, thrust)
+    const before = this.vx
+    const contact = this.move(dt, 1, ax, thrust)
+    this.accelerationX = dt > 0 ? (this.vx - before) / dt : 0
     // Rapier has already resolved contact, so use the incoming velocities
     // above for severity. At corners handle the wall before accepting a landing.
     if (contact.ceiling || contact.side) {
@@ -1340,7 +1375,7 @@ export class Arena {
         this.hitPatrol({
           x: this.x + contact.side * rotorRadius, y: ceiling ? contact.ceiling.bottom : this.y,
           nx: -contact.side, ny: ceiling ? -1 : 0, hazard: ceiling ? 'Rotor strike' : 'Wall strike',
-        }, Math.ceil(3 + speed ** 2 / 22))
+        }, Math.ceil((3 + speed ** 2 / 22) * tuning.wallDamage / 100))
         this.strikeCooldown = 0.45
         if (!this.health) return
       }
@@ -1372,7 +1407,7 @@ export class Arena {
     this.hitPatrol({
       x: this.x, y: top, nx: 0, ny: 1,
       hazard: tilted ? 'Tilted touchdown' : this.gear < 1 ? 'Gear incomplete' : 'Hard landing',
-    }, Math.ceil(damage), 50)
+    }, Math.ceil(damage * tuning.landingDamage / 100), tuning.damageCap)
     if (!this.health) return
     const notice = this.notice
     this.beginLanding(top, true)
@@ -1381,7 +1416,7 @@ export class Arena {
   startTurn(dir) {
     this.dir = dir
     if (dir === 1) this.fullTurns++
-    this.turn = 0.46
+    this.turn = this.turnDuration = lab ? tuning.turnMs / 1000 : 0.46
     this.reverse = this.turnPresses = 0
   }
   // Count physical presses in real time, independent of slow motion and
@@ -1392,7 +1427,7 @@ export class Arena {
       return
     }
     if (now > this.turnDeadline) this.turnPresses = 0
-    this.turnDeadline = now + 350
+    this.turnDeadline = now + tuning.tapMs
     if (++this.turnPresses === 3) this.startTurn(dir)
   }
   fly(dt, dx, dy) {

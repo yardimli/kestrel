@@ -44,6 +44,98 @@ test('valley strips meet without overlapping and share edge shading', async () =
   }
 })
 
+test('flight sliders change Rapier acceleration, gear, drag and camera', async t => {
+  const { tuning, coastDistance } = await import('./lab-balance.js')
+  const original = { ...tuning }
+  const physics = await createRapierWorld()
+  t.after(() => {
+    Object.assign(tuning, original)
+    physics.free()
+  })
+  assert.ok(Math.abs(coastDistance(4) - 19.13) < 0.05)
+  Object.assign(tuning, { speed: 20, backward: 50, ramp: 1, airResistance: 0, zoomAt: 50,
+    climb: 12, climbRamp: 1, maxRotor: 32, spool: 1, gearHeight: 8, gearMs: 500 })
+  assert.equal(coastDistance(4), Infinity)
+  assert.equal(flightYaw(10), 0)
+  assert.ok(flightYaw(15) < 0)
+  const s = Arena.spawn(physics)
+  s.enter('flight')
+  Object.assign(s, { x: entry.x + 45, y: 60, gear: 0, down: false })
+  for (let i = 0; i < 120; i++) s.step(1 / 120, { dx: -1 })
+  assert.ok(Math.abs(s.vx + 10) < 0.01)
+  assert.ok(Math.abs(s.rpm - 32) < 0.001)
+  for (let i = 0; i < 120; i++) s.step(1 / 120, { dy: 1 })
+  assert.ok(Math.abs(s.vy - 12) < 0.01)
+  assert.ok(Math.abs(s.vx + 10) < 0.01)
+  s.step(1 / 120)
+  assert.ok(Math.abs(s.vy - (12 - s.gravity / 120)) < 0.01)
+  Object.assign(s, { y: entry.y + 7, vy: 0, vx: 0, foldAssist: 1 })
+  for (let i = 0; i < 30; i++) s.step(1 / 120)
+  assert.ok(Math.abs(s.gear - 0.5) < 0.001)
+  s.bank = 0
+  tuning.steerLift = 80
+  s.step(1 / 120, { dx: 1 })
+  assert.ok(s.vy < 0)
+  tuning.landingDamage = 0
+  s.crash(entry.y, 12, 10)
+  assert.equal(s.health, 100)
+})
+
+test('vertical flight levels either bank and only horizontal reversals add overshoot', async t => {
+  const physics = await createRapierWorld()
+  t.after(() => physics.free())
+  for (const dir of [-1, 1]) {
+    const s = new Arena(physics)
+    s.enter('flight')
+    Object.assign(s, { grounded: false, y: 55, bank: dir * 0.25 })
+    for (let i = 0; i < 120; i++) {
+      s.step(1 / 120, { dy: 1 })
+      assert.ok(s.bank * dir >= 0)
+    }
+    assert.equal(s.bank, 0)
+    for (let i = 0; i < 240; i++) {
+      s.step(1 / 120)
+      assert.equal(s.bank, 0)
+    }
+    assert.ok(s.vy < 0)
+    s.bank = dir * 0.25
+    for (let i = 0; i < 120; i++) s.horizontalMotor(1 / 120, -dir)
+    assert.ok(-dir * s.bank > 15 * Math.PI / 180)
+    for (let i = 0; i < 120; i++) s.horizontalMotor(1 / 120, 0)
+    assert.equal(s.bank, 0)
+  }
+})
+
+test('overshoot recovery follows the new horizontal bank and extreme slider values remain finite', async t => {
+  const { tuning } = await import('./lab-balance.js')
+  const { flightGroups } = await import('./flight-settings.js')
+  const original = { ...tuning }
+  const physics = await createRapierWorld()
+  t.after(() => {
+    Object.assign(tuning, original)
+    physics.free()
+  })
+  const s = Arena.spawn(physics)
+  s.enter('flight')
+  s.y = 60
+  tuning.recenterMs = 500
+  s.bank = tuning.maxBank * Math.PI / 180
+  for (let i = 0; i < 270; i++) s.horizontalMotor(1 / 120, -1)
+  assert.ok(-s.bank > 14 * Math.PI / 180)
+  for (let i = 0; i < 60; i++) s.horizontalMotor(1 / 120, -1)
+  assert.ok(Math.abs(s.bank + 18.75 * Math.PI / 180) < 0.001)
+  for (const bound of [3, 4]) {
+    for (const [, rows] of flightGroups) for (const row of rows) tuning[row[0]] = row[bound]
+    for (const dx of [-1, 0, 1]) {
+      for (const dy of [0, 1, -1]) {
+        s.step(1 / 120, { dx, dy })
+        for (const n of [s.vx, s.vy, s.bank, s.rpm, flightYaw(s.vx), autoDistance(23, s)])
+          assert.ok(Number.isFinite(n))
+      }
+    }
+  }
+})
+
 test('camera pulls back with height and adds travel zoom above quarter speed', () => {
   const idle = autoDistance(23)
   const height = 2 * idle * Math.tan((37 * Math.PI) / 360)
@@ -475,7 +567,7 @@ test('manual flight levels on release and retains rotor lift even at zero reserv
   tick(24, 0, 1)
   assert.ok(s.bank > 0 && s.bank < angle)
   tick(192, 0, 0)
-  assert.ok(Math.abs(s.bank + Math.PI / 18) < 0.001)
+  assert.equal(s.bank, 0)
   tick(675, 1, 0)
   assert.ok(Math.abs(s.vx - 40) < 0.01)
   tick(145, 0, 1)
@@ -888,7 +980,7 @@ test('auto missiles wait three seconds between launches and respect the toggle',
   assert.equal(guns.ammo.missiles, 45)
 })
 
-test('tilt takes 750 ms, levels in two seconds and holds the opposite overshoot', async (t) => {
+test('tilt takes 750 ms and release stops exactly at level after two seconds', async (t) => {
   const physics = await createRapierWorld()
   t.after(() => physics.free())
   for (const dir of [-1, 1]) {
@@ -911,8 +1003,8 @@ test('tilt takes 750 ms, levels in two seconds and holds the opposite overshoot'
     s.foldAssist = 4
     check(120, 0, -25)
     check(120, 0, 0)
-    check(48, 0, 10)
-    check(60, 0, 10)
+    check(48, 0, 0)
+    check(60, 0, 0)
   }
 })
 
@@ -946,7 +1038,7 @@ test('release coasts while leveling and yaw starts above quarter speed', async (
   assert.ok(s.vx > 6)
   for (const v of [-10, 0, 10]) assert.equal(flightYaw(v), 0)
   assert.ok(flightYaw(11) < 0 && flightYaw(-11) > 0)
-  assert.equal(flightYaw(40), -0.32)
+  assert.ok(Math.abs(flightYaw(40) + 0.32) < 0.0001)
 })
 
 test('Rapier coasts in either direction and counter-steering brakes faster', async (t) => {
@@ -1127,7 +1219,7 @@ test('cutting thrust lets Rapier carry the helicopter through a ballistic apex',
     const dt = 1 / 120
     for (let i = 0; i < 30; i++) s.step(dt, { dy: 1 })
     const { vy, y } = s
-    const g = gravity * 0.75
+    const g = gravity
     s.step(dt)
     assert.ok(s.y > y && Math.abs(s.vy - (vy - g * dt)) < 0.001)
     for (let i = 1; i <= Math.ceil(vy / (g * dt)); i++) s.step(dt)

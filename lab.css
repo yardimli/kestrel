@@ -209,21 +209,21 @@ input {
 #foldSettings::before { content: '▾  '; }
 #foldSettings[aria-expanded=false]::before { content: '▸  '; }
 #flightDefaults { font: 500 11px 'IBM Plex Mono'; color: var(--flare); }
-#flightRows {
+.flightScroll {
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--tint) transparent;
   padding: 0 12px 9px;
 }
-#flightRows .settings {
+.flightScroll .settings {
   width: 100%;
   display: block;
   border-top: 1px solid #91c6e64a;
   margin-top: 7px;
   padding-top: 3px;
 }
-#flightRows label {
+.flightScroll label {
   display: block;
   width: 100%;
   font: 500 11px 'IBM Plex Mono', monospace;
@@ -232,8 +232,8 @@ input {
   color: #c7dbeb;
   padding-top: 5px;
 }
-#flightRows output { float: right; color: var(--tint); }
-#flightRows input { margin: 1px 0 0; height: 13px; }
+.flightScroll output { float: right; color: var(--tint); }
+.flightScroll input { margin: 1px 0 0; height: 13px; }
 footer { min-height: 0; }
 #flightButtons {
   display: grid;
@@ -264,12 +264,12 @@ footer { min-height: 0; }
 #kneel:disabled { opacity: .55; cursor: default; }
 #kneel[aria-pressed=true], #kneel:enabled:hover { color: var(--tint); }
 @media (max-height: 800px) {
-  #flightRows label { padding-top: 2px; }
+  .flightScroll label { padding-top: 2px; }
 }
 @media (max-width: 690px) {
   #labSidebar { top: 180px; bottom: 112px; }
   #flightButtons button { font-size: 10px; }
-  #flightRows label { font-size: 10px; }
+  .flightScroll label { font-size: 10px; }
 }
 @media (max-height: 460px) {
   #labSidebar { overflow-y: auto; pointer-events: auto; }
@@ -318,4 +318,73 @@ body:not(.manual) #arena{cursor:default}
     padding: 6px 8px;
   }
   #message.above { top: 184px; }
+}
+
+/* Keep presets and defaults accessible while the slider list scrolls. */
+#managePresets { font: 500 11px 'IBM Plex Mono'; }
+@media (max-width: 490px) {
+  .flightBar { flex-wrap: wrap; }
+  #foldSettings { width: 100%; text-align: left; }
+}
+.flightScroll details { position: relative; border-top: 1px solid #91c6e64a; }
+.flightScroll details[open] { padding-bottom: 7px; }
+.flightScroll summary {
+  padding: 7px 0;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--tint);
+}
+.flightScroll .resetGroup {
+  position: absolute;
+  top: 5px;
+  right: 0;
+  padding: 2px 4px;
+  color: #bcd3e4;
+  background: #203951;
+  font: 500 10px 'IBM Plex Mono';
+}
+.flightScroll .resetGroup:hover { color: white; background: #355774; }
+.flightScroll summary:focus-visible, .flightBar button:focus-visible { outline: 1px solid var(--tint); }
+#flightTelemetry dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  font: 500 11px/1.6 'IBM Plex Mono';
+  color: #bcd3e4;
+}
+#flightTelemetry dd { margin: 0; text-align: right; color: #69ffca; }
+#flightTelemetry .unsafe { color: #ff9c70; }
+#presets {
+  width: min(440px,94vw);
+  padding: 22px;
+  text-align: left;
+  background: linear-gradient(145deg,#122c44,#071326);
+  border: 1px solid var(--tint);
+  color: white;
+}
+#presetFile[hidden] { display: none; }
+#presets[open] { display: grid; grid-template-columns: 1fr auto; gap: 14px 10px; align-items: end; }
+#presets form, #presets div, #presets p { grid-column: 1 / -1; }
+#presets form, #presets div { display: flex; justify-content: space-between; gap: 10px; }
+#presets h2 { font: italic 700 30px 'Barlow Condensed'; margin: 0; text-transform: uppercase; }
+#presets button { background: var(--tint); color: #071326; padding: 8px 14px; }
+#presets div button { flex: 1; color: var(--tint); background: #203951; }
+#presets label { width: 100%; min-width: 0; font-size: 12px; }
+#presets select, #presets input[type=text], #presetName {
+  display: block; width: 100%; margin-top: 5px; height: 34px;
+  padding: 4px 8px; background: #09182c; border: 1px solid #456480; color: white;
+}
+#presetName { cursor: text; }
+#presets button:disabled { opacity: .5; }
+#presets p { margin: 0; font-size: 12px; color: #bcd3e4; }
+@media(max-width:690px) {
+  .flightScroll summary { font-size: 11px; }
+  .flightScroll label { overflow-wrap: anywhere; }
+  .flightScroll details[open] summary { padding-right: 38px; }
+  #flightTelemetry dl { font-size: 9px; }
+  #flightTelemetry dd { white-space: nowrap; }
+  #flightTelemetry summary { padding-right: 0; }
+  .flightBar { padding-inline: 4px; }
+  .flightBar button { font-size: 11px; }
+  #message, #message.above { top: auto; bottom: 105px; right: 3vw; max-width: 94vw; }
 }

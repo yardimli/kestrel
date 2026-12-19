@@ -1,6 +1,7 @@
 import { animatedCounter, stageHud } from './stage-hud.js'
 import { labControls,autoDistance,flightHeight,flightYaw,manualScale } from './lab-controls.js'
 import {lab} from './lab-layout.js'
+import { tuning } from './lab-balance.js'
 import * as T from 'three'
 import { groundHeight } from './motion.js'
 import { hangarMotion } from './hangar-motion.js'
@@ -239,7 +240,7 @@ $('kneel').onclick = () => command('KeyK')
 for (const button of document.querySelectorAll('.actions button'))
   button.addEventListener('pointerup', () => button.blur())
 window.addEventListener('keydown', (e) => {
-  if (e.target === rigSelector || controlsLab?.panel.open) return
+  if (e.target === rigSelector || controlsLab?.paused) return
   if(lab && e.ctrlKey && ['KeyT','KeyR','KeyK'].includes(e.code))e.preventDefault()
   if (!controls.includes(e.code) || e.metaKey || e.altKey) return
   if (!lab && e.ctrlKey && (!weapons || (!e.code.startsWith('Control') && e.code !== 'Space' && !e.code.startsWith('Arrow')))) return
@@ -307,8 +308,8 @@ orbit.rotateSpeed = 0.55
 orbit.zoomSpeed = 1.25
 orbit.minAzimuthAngle = -0.93
 orbit.maxAzimuthAngle = 0.93
-orbit.minPolarAngle = 1.04
-orbit.maxPolarAngle = Math.PI / 2 - 0.035
+orbit.minPolarAngle = lab ? 0.62 : 1.04
+orbit.maxPolarAngle = Math.PI / 2 - (lab ? 0 : 0.035)
 // Use the former zoom-out limit as the unit for the wider views.
 const controlsLab = lab ? labControls(orbit,resetView) : null
 
@@ -324,7 +325,7 @@ function followX(x, distance) {
   const halfView = distance * Math.tan(T.MathUtils.degToRad(camera.fov / 2)) * camera.aspect
   if (lab && !orbit.enabled && ['parked', 'takeoff', 'flight', 'landing'].includes(sim.mode)) {
     // Leave space ahead without pinning the aircraft to the map edge.
-    return clamp(x + sim.vx * 0.46, -width + 14, width - 14)
+    return clamp(x + clamp(sim.vx / tuning.speed, -1, 1) * tuning.ahead, -width + 14, width - 14)
   }
   const pad = lab && !orbit.enabled ? clamp(halfView - 1.5, 4, width) : 4
   return clamp(x + sim.vx * 0.29, -width + pad, width - pad)
@@ -339,7 +340,7 @@ function resetView() {
   if (sim.grounded && sim.y === 0) camY = margin
   orbit.target.set(camX, camY, 0)
   camera.position
-    .set(lab ? 0 : 3.35, lab ? framing * 0.32 : 4.8, framing)
+    .set(lab ? 0 : 3.35, lab ? framing * Math.tan(tuning.pitch * Math.PI / 180) : 4.8, framing)
     .setLength(distance)
     .add(orbit.target)
   orbit.update()
@@ -451,6 +452,7 @@ let previousMode = sim.mode,
   winding = false,
   reaching = false,
   handoff = null
+let wobblePhase = 0
 function animate(dt, input) {
   const { mode, x, y, age, gait } = sim
   if (mode === 'launch' && previousMode === 'walker') {
@@ -567,9 +569,14 @@ function animate(dt, input) {
   const lean = sim.walkerLean
   if (lean) root.rotateOnWorldAxis(hinge, -lean)
   if (sim.hoverWeight) {
-    root.position.y += sim.hoverWeight * 0.08 * Math.sin(time * 2.4)
-    root.rotation.x += sim.hoverWeight * 0.035 * Math.sin(time * 1.8)
-    root.rotation.z += sim.hoverWeight * 0.017 * Math.sin(time * 2.2)
+    wobblePhase += dt * tuning.wobbleRate / 100
+    const phase = lab ? wobblePhase : time
+    const weight = sim.hoverWeight * (lab ? tuning.wobble / 100 : 1)
+    root.position.y += weight * 0.08 * Math.sin(phase * 2.4)
+    root.rotation.x += weight * 0.035 * Math.sin(phase * 1.8)
+    // Keep the idle bob, but avoid pitching the nose during vertical travel.
+    const idlePitch = lab ? 1 - smooth(Math.abs(sim.vy), 0, 1) : 1
+    root.rotation.z += idlePitch * weight * 0.017 * Math.sin(phase * 2.2)
   }
   if (mode === 'return' && sim.parkedReturn) {
     for (const joint of model.joints) joint.foot.updateWorldMatrix(true, true)
@@ -624,7 +631,7 @@ function animate(dt, input) {
     const yaw = T.MathUtils.damp(orbit.getAzimuthalAngle(),
       mode === 'flight' ? flightYaw(sim.vx) : 0, 3, dt)
     const pitch = T.MathUtils.damp(Math.PI / 2 - orbit.getPolarAngle(),
-      Math.atan(0.32) + 0.12 * flightHeight(sim), 2.4, dt)
+      tuning.pitch * Math.PI / 180 + 0.12 * flightHeight(sim), 2.4, dt)
     camera.position.set(Math.sin(yaw), Math.tan(pitch), Math.cos(yaw)).setLength(distance).add(orbit.target)
     manualPullback = manualScale(sim)
   } else if (lab) {
@@ -653,12 +660,17 @@ function animate(dt, input) {
   const flying = lab && !orbit.enabled && mode === 'flight'
   // Frame the landing area below the aircraft as it gains altitude.
   const aimY = flying ? targetY - 0.13 * orbit.getDistance() * flightHeight(sim) : targetY
-  camY = T.MathUtils.damp(camY, clamp(aimY, margin, roof - margin), flying ? 4.5 : 9, dt)
-  camX = T.MathUtils.damp(camX, followX(x, orbit.getDistance()), flying ? 4 : 6, dt)
+  const follow = 1000 / Math.max(1, tuning.follow)
+  camY = T.MathUtils.damp(camY, clamp(aimY, margin, roof - margin), flying ? follow * 1.125 : 9, dt)
+  camX = T.MathUtils.damp(camX, followX(x, orbit.getDistance()), flying ? follow : 6, dt)
+  // Offset camera and target together so shake never accumulates in the follow position.
+  const shake = flying ? sim.damageTime * tuning.shake / 100 : 0
+  const viewX = camX + shake * Math.sin(time * 64)
+  const viewY = camY + shake * Math.sin(time * 87)
   // Translate both ends of the viewing vector to follow without undoing user input.
-  camera.position.x += camX - orbit.target.x
-  camera.position.y += camY - orbit.target.y
-  orbit.target.set(camX, camY, 0)
+  camera.position.x += viewX - orbit.target.x
+  camera.position.y += viewY - orbit.target.y
+  orbit.target.set(viewX, viewY, 0)
   orbit.update()
   range?.setView(camera)
   weapons?.update(sim, held, dt, controlsLab?.autoFire)
@@ -735,7 +747,7 @@ let last = performance.now(),
 renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)) * (slow ? 0.25 : 1)
   last = now
-  if(controlsLab?.panel.open){
+  if(controlsLab?.paused){
     held.clear()
     stepPress=null
     weapons?.clearTriggers()
